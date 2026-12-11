@@ -1,0 +1,264 @@
+// Auto gateway: virtual models `auto` / `auto-vision` over free-quota
+// providers. Chain config lives in code (git-versioned, deployed by pull):
+// a chains file edited in the Altare console would be overwritten by the
+// next git pull, and keys never live here anyway (env only). The repo is
+// public, so this file exposes provider/model/expiry names, never secrets.
+// Optional override: AUTO_CHAINS_JSON env var with the same shape as CHAINS.
+//
+// Sorting is bucketed (Link audit fix): daily-reset quota first (use it or
+// lose it), then one-time quota by earliest expiry, balance/no-key last.
+// priority only breaks ties inside a bucket.
+const fs = require('fs');
+const path = require('path');
+
+// Provider table: name -> base URL, env var holding the key, quota reset.
+// baseEnv lets tests (and future relays) point a provider elsewhere.
+// `keyEnv: null` + `noKey: true` means the provider needs no key.
+// `optional: true` providers are skipped silently when their key is unset.
+const PROVIDERS = {
+  qianwen: {
+    // Existing Mika primary: Cloudflare Worker relay, base has NO /v1 suffix
+    // (gateway strips /v1 from the path, worker appends /compatible-mode/v1).
+    base: process.env.UPSTREAM_BASE || '',
+    key: process.env.UPSTREAM_KEY || '',
+    reset: null, // one-time quota, no daily reset
+  },
+  tokenhub: {
+    base: process.env.UPSTREAM2_BASE || 'https://tokenhub.tencentmaas.com/v1',
+    key: process.env.UPSTREAM2_KEY || '',
+    reset: null,
+  },
+  groq: {
+    base: process.env.PROVIDER_GROQ_BASE || 'https://api.groq.com/openai/v1',
+    key: process.env.PROVIDER_GROQ_KEY || '',
+    optional: true,
+    reset: { utcHour: 0 }, // Groq daily limits reset at UTC midnight
+  },
+  baichuan: {
+    // Not wired in phase 1 (no key yet); present so the supportsTools:false
+    // filtering path is real. Tool-call JSON from Baichuan is often broken,
+    // so it must never receive tool requests.
+    base: process.env.PROVIDER_BAICHUAN_BASE || 'https://api.baichuan-ai.com/v1',
+    key: process.env.PROVIDER_BAICHUAN_KEY || '',
+    optional: true,
+    reset: null,
+  },
+};
+
+// Candidate fields: provider, model (whitelist: free models only),
+// bucket: daily|onetime|balance|nokey, priority (in-bucket tiebreak,
+// fast models first), supportsTools, supportsVision, contextWindow,
+// expiresAt (one-time quota expiry, for burn-earliest-first).
+const DEFAULT_CHAINS = {
+  auto: [
+    { provider: 'groq', model: 'openai/gpt-oss-120b', bucket: 'daily', priority: 10, supportsTools: true, supportsVision: false, contextWindow: 131072 },
+    // Qianwen one-time quota, mostly expiring 2027-01-07; fast first,
+    // slow flagships as backstops (same lesson as the Mika chain).
+    { provider: 'qianwen', model: 'qwen3-coder-flash-2025-07-28', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-01-07' },
+    { provider: 'qianwen', model: 'qwen3-vl-flash', bucket: 'onetime', priority: 20, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
+    { provider: 'qianwen', model: 'kimi-k3.1-pro', bucket: 'onetime', priority: 30, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-02-02' },
+    { provider: 'qianwen', model: 'deepseek-v4-pro-0813', bucket: 'onetime', priority: 40, supportsTools: true, supportsVision: false, contextWindow: 131072, expiresAt: '2027-01-07' },
+    { provider: 'qianwen', model: 'qwen3.7-max-2026-06-08', bucket: 'onetime', priority: 50, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-01-07' },
+    { provider: 'qianwen', model: 'glm-5.4', bucket: 'onetime', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 202752, expiresAt: '2027-03-05' },
+    // TokenHub one-time quota expiring 2027-12-07: later expiry, so the
+    // bucket sort naturally burns Qianwen first.
+    { provider: 'tokenhub', model: 'minimax-m3.1-flash', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },
+    { provider: 'tokenhub', model: 'mimo-v2.6-flash', bucket: 'onetime', priority: 20, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },
+    { provider: 'tokenhub', model: 'hy4', bucket: 'onetime', priority: 30, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },
+    { provider: 'tokenhub', model: 'step-5', bucket: 'onetime', priority: 40, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },
+    { provider: 'tokenhub', model: 'minimax-m4', bucket: 'onetime', priority: 50, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },
+    { provider: 'tokenhub', model: 'glm-5.3', bucket: 'onetime', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 202752, expiresAt: '2027-12-07' },
+    // Balance-type, pure-text only, last resort. Skipped until a key is set.
+    { provider: 'baichuan', model: 'Baichuan4-Turbo', bucket: 'balance', priority: 99, supportsTools: false, supportsVision: false, contextWindow: 131072 },
+  ],
+  'auto-vision': [
+    { provider: 'qianwen', model: 'qwen3-vl-plus-2025-12-19', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
+    { provider: 'qianwen', model: 'qwen3-vl-flash', bucket: 'onetime', priority: 20, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
+    { provider: 'tokenhub', model: 'hunyuan-turbos-vision-video-20250728', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-12-08' },
+  ],
+};
+
+let CHAINS = DEFAULT_CHAINS;
+if (process.env.AUTO_CHAINS_JSON) {
+  try { CHAINS = JSON.parse(process.env.AUTO_CHAINS_JSON); }
+  catch (e) { console.log('AUTO_CHAINS_JSON parse failed, using built-in chains:', e.message); }
+}
+
+const BUCKET_ORDER = { daily: 0, onetime: 1, balance: 2, nokey: 3 };
+
+function sortCandidates(list) {
+  return [...list].sort((a, b) => {
+    const bucket = (BUCKET_ORDER[a.bucket] ?? 9) - (BUCKET_ORDER[b.bucket] ?? 9);
+    if (bucket) return bucket;
+    if (a.bucket === 'onetime') {
+      const ea = a.expiresAt || '9999-12-31';
+      const eb = b.expiresAt || '9999-12-31';
+      if (ea !== eb) return ea < eb ? -1 : 1;
+    }
+    return (a.priority || 50) - (b.priority || 50);
+  });
+}
+
+function providerConfigured(p) {
+  if (!p || !p.base) return false;
+  if (p.noKey) return true;
+  return Boolean(p.key);
+}
+
+// ---- circuit breaker: memory + circuit-state.json snapshot ----
+const CIRCUIT_FILE = path.join(__dirname, 'circuit-state.json');
+const circuits = new Map(); // "provider:model" -> {until, permanent, reason, failCount, lastError, alert}
+try {
+  const saved = JSON.parse(fs.readFileSync(CIRCUIT_FILE, 'utf8'));
+  for (const [k, v] of Object.entries(saved)) circuits.set(k, v);
+} catch {}
+let circuitDirty = false;
+setInterval(() => {
+  if (!circuitDirty) return;
+  circuitDirty = false;
+  fs.writeFile(CIRCUIT_FILE, JSON.stringify(Object.fromEntries(circuits), null, 2), () => {});
+}, 10000).unref();
+
+function circuitOpen(provider, model, now = Date.now()) {
+  const c = circuits.get(`${provider}:${model}`);
+  if (!c) return false;
+  if (c.permanent) return true;
+  return c.until > now;
+}
+
+function tripCircuit(provider, model, cooldownMs, reason, opts = {}) {
+  const k = `${provider}:${model}`;
+  const prev = circuits.get(k) || { failCount: 0 };
+  circuits.set(k, {
+    until: opts.permanent ? null : Date.now() + cooldownMs,
+    permanent: Boolean(opts.permanent),
+    reason,
+    alert: Boolean(opts.alert),
+    failCount: prev.failCount + 1,
+    lastError: opts.lastError || reason,
+    openedAt: new Date().toISOString(),
+  });
+  circuitDirty = true;
+}
+
+function clearCircuit(provider, model) {
+  if (circuits.delete(`${provider}:${model}`)) circuitDirty = true;
+}
+
+// Next quota reset for a provider, as epoch ms. reset: {utcHour} or
+// {tzOffsetMinutes, hour} (e.g. HowToFix: Beijing 01:00 -> offset 480, hour 1).
+function nextResetMs(provider, now = Date.now()) {
+  const p = PROVIDERS[provider];
+  if (!p || !p.reset) return null;
+  const r = p.reset;
+  if (r.utcHour !== undefined) {
+    const d = new Date(now);
+    let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), r.utcHour);
+    if (t <= now) t += 86400000;
+    return t;
+  }
+  const offset = (r.tzOffsetMinutes || 0) * 60000;
+  const local = new Date(now + offset);
+  let t = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), r.hour || 0) - offset;
+  if (t <= now) t += 86400000;
+  return t;
+}
+
+const QUOTA_RE = /quota|insufficient|balance|exhaust|credit|额度|余额/i;
+const POOL_RE = /capacity|pool|overloaded|no_provider|at capacity/i;
+
+// Classify an upstream failure -> {reason, cooldownMs, permanent, alert}.
+// 401 is split: quota-flavoured body = wait for reset; anything else is a
+// dead key = permanent + alert (audit fix; e.g. Qiniu's 401).
+function classifyFailure(provider, status, bodyText, headers) {
+  const body = bodyText || '';
+  if (status === 404) return { reason: 'model_not_found', permanent: true };
+  if (status === 429) {
+    if (POOL_RE.test(body)) return { reason: 'pool_full', cooldownMs: 300000 };
+    const retryAfter = headers && Number(headers.get && headers.get('retry-after'));
+    if (retryAfter > 0) return { reason: 'rate_limited', cooldownMs: retryAfter * 1000 };
+    if (QUOTA_RE.test(body)) return quotaCooldown(provider);
+    return { reason: 'rate_limited', cooldownMs: 60000 };
+  }
+  if (status === 401) {
+    if (QUOTA_RE.test(body)) return quotaCooldown(provider);
+    return { reason: 'key_invalid', permanent: true, alert: true };
+  }
+  if (status === 402 || status === 403) return quotaCooldown(provider);
+  if (status >= 500) return { reason: 'server_error', cooldownMs: 30000 };
+  return { reason: `http_${status}`, cooldownMs: 30000 };
+}
+
+function quotaCooldown(provider) {
+  const reset = nextResetMs(provider);
+  // Daily providers: cool down until their own reset. One-time quota has no
+  // reset; park it for 30 days (restart or state-file edit revives it).
+  return { reason: 'quota_exhausted', cooldownMs: reset ? reset - Date.now() : 30 * 86400000 };
+}
+
+function classifyNetworkError() {
+  return { reason: 'timeout', cooldownMs: 60000 };
+}
+
+function hasImage(parsed) {
+  const msgs = (parsed && parsed.messages) || [];
+  return msgs.some(m => Array.isArray(m.content) &&
+    m.content.some(part => part && (part.type === 'image_url' || part.type === 'input_image')));
+}
+
+function estimateTokens(parsed) {
+  try { return Math.ceil(JSON.stringify(parsed.messages || []).length / 3); }
+  catch { return 0; }
+}
+
+// Build the ordered attempt list for auto / auto-vision. Image-bearing auto
+// requests silently upgrade to the vision chain. Tool requests filter out
+// supportsTools:false candidates before anything is sent (streaming cannot
+// be un-sent, so compatibility is decided up front).
+function autoAttempts(virtualModel, parsed) {
+  let chainName = virtualModel;
+  if (virtualModel === 'auto' && hasImage(parsed)) chainName = 'auto-vision';
+  const wantTools = Boolean(parsed && Array.isArray(parsed.tools) && parsed.tools.length);
+  const est = estimateTokens(parsed);
+  const list = (CHAINS[chainName] || []).filter(c => {
+    const p = PROVIDERS[c.provider];
+    if (!providerConfigured(p)) return false;
+    if (wantTools && !c.supportsTools) return false;
+    if (chainName === 'auto-vision' && !c.supportsVision) return false;
+    if (c.contextWindow && est > c.contextWindow) return false;
+    if (circuitOpen(c.provider, c.model)) return false;
+    return true;
+  });
+  return sortCandidates(list).map(c => ({
+    provider: c.provider,
+    label: c.provider,
+    base: PROVIDERS[c.provider].base.replace(/\/$/, ''),
+    key: PROVIDERS[c.provider].key || '',
+    actualModel: c.model,
+    candidate: c,
+    chainName,
+  }));
+}
+
+function circuitSnapshot() {
+  const now = Date.now();
+  const out = {};
+  for (const [k, v] of circuits) {
+    out[k] = {
+      open: v.permanent || v.until > now,
+      permanent: v.permanent,
+      reason: v.reason,
+      alert: v.alert,
+      failCount: v.failCount,
+      until: v.until ? new Date(v.until).toISOString() : null,
+    };
+  }
+  return out;
+}
+
+module.exports = {
+  PROVIDERS, CHAINS, sortCandidates, providerConfigured,
+  circuitOpen, tripCircuit, clearCircuit, circuitSnapshot,
+  classifyFailure, classifyNetworkError, nextResetMs,
+  hasImage, autoAttempts,
+};

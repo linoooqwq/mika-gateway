@@ -17,6 +17,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { handleTools } = require('./tools');
+const auto = require('./auto');
 const { handleRelayHttp, handleDeviceUpgrade } = require('./relay');
 const BASE_URL = process.env.BASE_URL || 'https://mika.go.altare.global';
 
@@ -69,12 +70,19 @@ const STATS_FILE = path.join(__dirname, 'stats.json');
 let stats = {};
 try { stats = JSON.parse(fs.readFileSync(STATS_FILE, 'utf8')); } catch {}
 let statsDirty = false;
-function recordStat(upstreamName, model, usage) {
+function recordStat(upstreamName, model, usage, outcome, failReason) {
   const day = new Date().toISOString().slice(0, 10);
   stats[day] = stats[day] || {};
   const k = `${upstreamName}:${model || 'unknown'}`;
-  const s = stats[day][k] = stats[day][k] || { requests: 0, promptTokens: 0, completionTokens: 0 };
+  const s = stats[day][k] = stats[day][k] || { requests: 0, promptTokens: 0, completionTokens: 0, success: 0, failed: 0, failReasons: {} };
+  s.success = s.success || 0; s.failed = s.failed || 0; s.failReasons = s.failReasons || {};
   s.requests += 1;
+  if (outcome === 'success') s.success += 1;
+  if (outcome === 'failed') {
+    s.failed += 1;
+    const r = failReason || 'unknown';
+    s.failReasons[r] = (s.failReasons[r] || 0) + 1;
+  }
   if (usage) {
     s.promptTokens += usage.prompt_tokens || 0;
     s.completionTokens += usage.completion_tokens || 0;
@@ -110,102 +118,154 @@ async function handleProxy(req, res, url) {
   const chunks = [];
   for await (const c of req) chunks.push(c);
   const rawBody = Buffer.concat(chunks);
-  let model = null;
-  try { model = JSON.parse(rawBody.toString('utf8')).model || null; } catch {}
+  let parsed = null;
+  try { parsed = JSON.parse(rawBody.toString('utf8')); } catch {}
+  const model = (parsed && parsed.model) || null;
+  const isAuto = model === 'auto' || model === 'auto-vision';
 
-  let lastError = null;
-  for (let i = 0; i < UPSTREAMS.length; i++) {
-    const up = UPSTREAMS[i];
-    const candidates = candidatesFor(up, model);
-    for (let j = 0; j < candidates.length; j++) {
-      const actualModel = candidates[j];
-      const isLastAttempt = i === UPSTREAMS.length - 1 && j === candidates.length - 1;
-      let body = rawBody;
-      if (model && actualModel && actualModel !== model) {
-        try {
-          const parsed = JSON.parse(rawBody.toString('utf8'));
-          parsed.model = actualModel;
-          body = Buffer.from(JSON.stringify(parsed));
-        } catch {}
-      }
-      const controller = new AbortController();
-      let idleTimer = null;
-      const armIdleTimer = () => {
-        clearTimeout(idleTimer);
-        idleTimer = setTimeout(
-          () => controller.abort(new Error(`upstream idle timeout after ${UPSTREAM_IDLE_TIMEOUT_MS}ms`)),
-          UPSTREAM_IDLE_TIMEOUT_MS);
-      };
-      // Client went away: stop burning upstream quota on this attempt.
-      const onClientClose = () => { if (!res.writableEnded) controller.abort(new Error('client disconnected')); };
-      res.once('close', onClientClose);
-      try {
-        armIdleTimer();
-        const upstream = await fetch(up.base + url.pathname.slice(3) + url.search, {
-          method: req.method,
-          headers: {
-            'Content-Type': req.headers['content-type'] || 'application/json',
-            ...(up.key ? { Authorization: `Bearer ${up.key}` } : {}),
-          },
-          body: ['GET', 'HEAD'].includes(req.method) ? undefined : body,
-          signal: controller.signal,
-        });
-        armIdleTimer();
-        console.log(`${req.method} ${url.pathname} -> ${up.name} ${actualModel || '-'} ${upstream.status}`);
-        if (!isLastAttempt && (FAILOVER_STATUSES.has(upstream.status) || upstream.status >= 500)) {
-          try { await upstream.body?.cancel(); } catch {}
-          lastError = new Error(`${up.name} ${actualModel || '-'} returned ${upstream.status}`);
-          continue;
-        }
-        const contentType = upstream.headers.get('content-type') || 'application/json';
-        if (contentType.includes('application/json')) {
-          // Buffer the whole JSON body BEFORE sending headers, so a body
-          // read failure can still fail over to the next candidate.
-          const parts = [];
-          if (upstream.body) {
-            for await (const chunk of upstream.body) { armIdleTimer(); parts.push(Buffer.from(chunk)); }
-          }
-          const buf = Buffer.concat(parts);
-          try { recordStat(up.name, actualModel || model, JSON.parse(buf.toString('utf8')).usage); }
-          catch { recordStat(up.name, actualModel || model, null); }
-          if (!res.writableEnded && !res.headersSent) {
-            res.writeHead(upstream.status, { 'Content-Type': contentType });
-            res.end(buf);
-          }
-        } else {
-          // Streaming (e.g. text/event-stream): once headers go out, this
-          // attempt is committed — a mid-stream error ends the response,
-          // it never retries another model/upstream (see catch below).
-          recordStat(up.name, actualModel || model, null);
-          res.writeHead(upstream.status, { 'Content-Type': contentType });
-          if (upstream.body) {
-            for await (const chunk of upstream.body) {
-              armIdleTimer();
-              if (!res.writableEnded) res.write(chunk);
-            }
-          }
-          res.end();
-        }
-        return;
-      } catch (e) {
-        console.log(`${req.method} ${url.pathname} -> ${up.name} ${actualModel || '-'} error: ${e.message} cause=${e.cause ? (e.cause.code || e.cause.message) : ''}`);
-        if (res.headersSent || res.writableEnded) {
-          // Already committed to the client: finish what we have and stop.
-          // Retrying here is what crashed the process on 2026-12-11
-          // (ERR_HTTP_HEADERS_SENT after a mid-stream timeout).
-          try { res.end(); } catch {}
-          return;
-        }
-        if (res.destroyed) return; // client gone; retrying only burns quota
-        lastError = e;
-        if (isLastAttempt) break;
-      } finally {
-        clearTimeout(idleTimer);
-        res.removeListener('close', onClientClose);
+  // Attempt list: auto walks the free-quota candidate chain; every other
+  // model keeps the legacy Mika rotation / model-map behaviour untouched.
+  let attempts;
+  if (isAuto) {
+    attempts = auto.autoAttempts(model, parsed || {});
+  } else {
+    attempts = [];
+    for (const up of UPSTREAMS) {
+      for (const actualModel of candidatesFor(up, model)) {
+        attempts.push({ provider: up.name, label: up.name, base: up.base, key: up.key, actualModel });
       }
     }
   }
+
+  const tried = [];
+  let lastError = null;
+  for (let idx = 0; idx < attempts.length; idx++) {
+    const att = attempts[idx];
+    const actualModel = att.actualModel;
+    const isLastAttempt = idx === attempts.length - 1;
+    let body = rawBody;
+    if (model && actualModel && actualModel !== model) {
+      try {
+        const p = JSON.parse(rawBody.toString('utf8'));
+        p.model = actualModel;
+        body = Buffer.from(JSON.stringify(p));
+      } catch {}
+    }
+    const controller = new AbortController();
+    let idleTimer = null;
+    const armIdleTimer = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(
+        () => controller.abort(new Error(`upstream idle timeout after ${UPSTREAM_IDLE_TIMEOUT_MS}ms`)),
+        UPSTREAM_IDLE_TIMEOUT_MS);
+    };
+    // Client went away: stop burning upstream quota on this attempt.
+    const onClientClose = () => { if (!res.writableEnded) controller.abort(new Error('client disconnected')); };
+    res.once('close', onClientClose);
+    try {
+      armIdleTimer();
+      const upstream = await fetch(att.base + url.pathname.slice(3) + url.search, {
+        method: req.method,
+        headers: {
+          'Content-Type': req.headers['content-type'] || 'application/json',
+          ...(att.key ? { Authorization: `Bearer ${att.key}` } : {}),
+        },
+        body: ['GET', 'HEAD'].includes(req.method) ? undefined : body,
+        signal: controller.signal,
+      });
+      armIdleTimer();
+      console.log(`${req.method} ${url.pathname} -> ${att.label} ${actualModel || '-'} ${upstream.status}`);
+      const failed = FAILOVER_STATUSES.has(upstream.status) || upstream.status >= 500;
+      // Legacy: the last attempt's response passes through as-is.
+      // Auto: every failure moves on; total failure becomes 502 + tried[].
+      if (failed && (isAuto || !isLastAttempt)) {
+        let errText = '';
+        try { errText = (await upstream.text()).slice(0, 2000); } catch {}
+        const cls = auto.classifyFailure(att.provider, upstream.status, errText, upstream.headers);
+        if (isAuto) auto.tripCircuit(att.provider, actualModel, cls.cooldownMs, cls.reason, cls);
+        recordStat(att.label, actualModel || model, null, 'failed', cls.reason);
+        tried.push({ provider: att.provider, model: actualModel, status: upstream.status, reason: cls.reason });
+        lastError = new Error(`${att.label} ${actualModel || '-'} returned ${upstream.status}`);
+        continue;
+      }
+      const contentType = upstream.headers.get('content-type') || 'application/json';
+      if (contentType.includes('application/json')) {
+        // Buffer the whole JSON body BEFORE sending headers, so a body
+        // read failure can still fail over to the next candidate.
+        const parts = [];
+        if (upstream.body) {
+          for await (const chunk of upstream.body) { armIdleTimer(); parts.push(Buffer.from(chunk)); }
+        }
+        const buf = Buffer.concat(parts);
+        if (isAuto && upstream.status < 400) auto.clearCircuit(att.provider, actualModel);
+        try { recordStat(att.label, actualModel || model, JSON.parse(buf.toString('utf8')).usage, upstream.status < 400 ? 'success' : 'failed', upstream.status < 400 ? null : `http_${upstream.status}`); }
+        catch { recordStat(att.label, actualModel || model, null, upstream.status < 400 ? 'success' : 'failed', upstream.status < 400 ? null : `http_${upstream.status}`); }
+        if (!res.writableEnded && !res.headersSent) {
+          res.writeHead(upstream.status, { 'Content-Type': contentType });
+          res.end(buf);
+        }
+      } else {
+        // Streaming (e.g. text/event-stream): once headers go out, this
+        // attempt is committed — a mid-stream error ends the response,
+        // it never retries another model/upstream (see catch below).
+        if (isAuto && upstream.status < 400) auto.clearCircuit(att.provider, actualModel);
+        recordStat(att.label, actualModel || model, null, upstream.status < 400 ? 'success' : 'failed', upstream.status < 400 ? null : `http_${upstream.status}`);
+        res.writeHead(upstream.status, { 'Content-Type': contentType });
+        if (upstream.body) {
+          for await (const chunk of upstream.body) {
+            armIdleTimer();
+            if (!res.writableEnded) res.write(chunk);
+          }
+        }
+        res.end();
+      }
+      return;
+    } catch (e) {
+      console.log(`${req.method} ${url.pathname} -> ${att.label} ${actualModel || '-'} error: ${e.message} cause=${e.cause ? (e.cause.code || e.cause.message) : ''}`);
+      if (res.headersSent || res.writableEnded) {
+        // Already committed to the client: finish what we have and stop.
+        // Retrying here is what crashed the process on 2026-12-11
+        // (ERR_HTTP_HEADERS_SENT after a mid-stream timeout).
+        try { res.end(); } catch {}
+        return;
+      }
+      if (res.destroyed) return; // client gone; retrying only burns quota
+      const cls = auto.classifyNetworkError();
+      if (isAuto) auto.tripCircuit(att.provider, actualModel, cls.cooldownMs, cls.reason, cls);
+      recordStat(att.label, actualModel || model, null, 'failed', cls.reason);
+      tried.push({ provider: att.provider, model: actualModel, status: null, reason: cls.reason });
+      lastError = e;
+      if (isLastAttempt) break;
+    } finally {
+      clearTimeout(idleTimer);
+      res.removeListener('close', onClientClose);
+    }
+  }
+  if (isAuto) {
+    return sendJson(res, 502, { error: { message: 'all auto candidates exhausted', tried } });
+  }
   sendJson(res, 502, { error: { message: 'all upstreams failed: ' + (lastError ? lastError.message : 'none configured') } });
+}
+
+// GET /v1/models: upstream list (Mika pulls ~197 models from primary) with
+// the virtual auto models prepended so clients can pick them. If every
+// upstream is down, still list auto/auto-vision rather than erroring.
+async function handleModels(req, res) {
+  const virtual = ['auto', 'auto-vision'].map(id => ({ id, object: 'model', owned_by: 'mika-gateway' }));
+  for (const up of UPSTREAMS) {
+    try {
+      const r = await fetch(up.base + '/models', {
+        headers: { ...(up.key ? { Authorization: `Bearer ${up.key}` } : {}) },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!r.ok) continue;
+      const data = await r.json();
+      const list = Array.isArray(data.data) ? data.data : [];
+      const ids = new Set(list.map(m => m.id));
+      return sendJson(res, 200, { object: 'list', data: [...virtual.filter(v => !ids.has(v.id)), ...list] });
+    } catch {}
+  }
+  return sendJson(res, 200, { object: 'list', data: virtual });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -224,11 +284,20 @@ async function handleRequest(req, res) {
   const url = new URL(req.url, 'http://localhost');
 
   if (url.pathname === '/health' || url.pathname === '/') {
-    return sendJson(res, 200, {
+    const base = {
       ok: true, service: 'mika-gateway',
       upstreamConfigured: UPSTREAMS.length > 0,
       upstreams: UPSTREAMS.map(u => u.name),
-    });
+      auto: true,
+    };
+    // Circuit/provider detail only for authenticated callers.
+    if (url.searchParams.get('detail') === '1') {
+      if (!authorized(req)) return sendJson(res, 401, { error: { message: 'unauthorized' } });
+      base.providers = Object.fromEntries(Object.entries(auto.PROVIDERS)
+        .map(([name, p]) => [name, { configured: auto.providerConfigured(p) }]));
+      base.circuits = auto.circuitSnapshot();
+    }
+    return sendJson(res, 200, base);
   }
 
   if (url.pathname === '/stats') {
@@ -252,6 +321,7 @@ async function handleRequest(req, res) {
   }
   if (!authorized(req)) return sendJson(res, 401, { error: { message: 'unauthorized' } });
   if (UPSTREAMS.length === 0) return sendJson(res, 503, { error: { message: 'upstream not configured' } });
+  if (req.method === 'GET' && url.pathname === '/v1/models') return handleModels(req, res);
 
   await handleProxy(req, res, url);
 }

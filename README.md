@@ -22,6 +22,22 @@ the next candidate on 401/402/403/404/429/5xx:
 - fallback (TokenHub): minimax-m3.1-flash → mimo-v2.6-flash → hy4 →
   step-5 → minimax-m4 → glm-5.3
 
+### Auto gateway (virtual models)
+Request model `auto` (text/tools) or `auto-vision` (images; image-bearing
+`auto` requests upgrade automatically) and the gateway walks a free-quota
+candidate chain across providers, switching on quota/rate-limit/not-found/
+server errors with per-candidate circuit breaking. Bucket order: daily-reset
+quota first, then one-time quota by earliest expiry, balance-type last.
+Phase 1 providers: Groq (`PROVIDER_GROQ_KEY`, skipped when unset), Qianwen
+(existing `UPSTREAM_*`), TokenHub (existing `UPSTREAM2_*`); Baichuan is
+wired as pure-text last resort (`PROVIDER_BAICHUAN_KEY`, filtered out of
+tool requests). Chain config is built into `auto.js` (git-versioned; console
+edits would be overwritten by git pull), overridable via `AUTO_CHAINS_JSON`.
+All-candidates-failed returns 502 with a `tried[]` diagnosis. Circuit state
+persists to `circuit-state.json` (untracked). `GET /health?detail=1`
+(auth) shows provider/circuit state. Design: `AUTO_GATEWAY_PLAN_CN.md`.
+Mock acceptance tests: `node test-auto.js`.
+
 Chains are ordered fast-first. glm-5.4 led the primary chain briefly on
 2026-12-11, but its deep-thinking generations took 2+ minutes, Mika's
 client disconnected waiting, and task steps stayed at 0 — so fast flash
