@@ -30,6 +30,16 @@ model `qwen3-vl-plus-2025-12-19` is forwarded as-is on primary and renamed
 by `UPSTREAM2_MODEL_MAP` on fallback. When a chain model runs dry it is
 skipped automatically; edit the chain in index.js when adding fresh quota.
 
+Failover only happens before response headers are sent to Mika. Once a
+streaming response has started, a mid-stream upstream error/timeout just
+ends that response — the gateway never retries another model on a
+half-sent stream (doing so crashed the process with
+ERR_HTTP_HEADERS_SENT on 2026-12-11). JSON responses are fully buffered
+before headers go out, so a body-read failure can still fail over.
+Upstream timeout is an idle (no-data) timeout, default 300s, reset on
+headers and every chunk (`UPSTREAM_IDLE_TIMEOUT_MS` overrides), so long
+streaming generations are not cut off by a total-duration cap.
+
 ## Tool computer
 Workspace on the server is ./workspace; commands run there.
 - POST /tools/run — JSON {"command":"...", "timeoutMs":60000}

@@ -22,6 +22,10 @@ const BASE_URL = process.env.BASE_URL || 'https://mika.go.altare.global';
 
 const PORT = process.env.PORT || process.env.SERVER_PORT || 3000;
 const GATEWAY_KEY = process.env.GATEWAY_KEY || '';
+// Idle (no-data) timeout per upstream attempt, not a total-duration cap:
+// a long streaming generation may run for many minutes as long as chunks
+// keep arriving. Reset on response headers and on every body chunk.
+const UPSTREAM_IDLE_TIMEOUT_MS = Number(process.env.UPSTREAM_IDLE_TIMEOUT_MS) || 300000;
 
 function parseModelMap(raw) {
   const modelMap = {};
@@ -80,8 +84,14 @@ setInterval(() => {
 }, 10000).unref();
 
 function sendJson(res, code, obj) {
-  res.writeHead(code, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify(obj));
+  // Never write headers twice: a mid-stream upstream failure must not turn
+  // into ERR_HTTP_HEADERS_SENT and take the whole process down.
+  if (res.writableEnded) return;
+  if (res.headersSent) { try { res.end(); } catch {} return; }
+  try {
+    res.writeHead(code, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(obj));
+  } catch { try { res.end(); } catch {} }
 }
 
 function authorized(req) {
@@ -114,7 +124,19 @@ async function handleProxy(req, res, url) {
           body = Buffer.from(JSON.stringify(parsed));
         } catch {}
       }
+      const controller = new AbortController();
+      let idleTimer = null;
+      const armIdleTimer = () => {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(
+          () => controller.abort(new Error(`upstream idle timeout after ${UPSTREAM_IDLE_TIMEOUT_MS}ms`)),
+          UPSTREAM_IDLE_TIMEOUT_MS);
+      };
+      // Client went away: stop burning upstream quota on this attempt.
+      const onClientClose = () => { if (!res.writableEnded) controller.abort(new Error('client disconnected')); };
+      res.once('close', onClientClose);
       try {
+        armIdleTimer();
         const upstream = await fetch(up.base + url.pathname.slice(3) + url.search, {
           method: req.method,
           headers: {
@@ -122,8 +144,9 @@ async function handleProxy(req, res, url) {
             ...(up.key ? { Authorization: `Bearer ${up.key}` } : {}),
           },
           body: ['GET', 'HEAD'].includes(req.method) ? undefined : body,
-          signal: AbortSignal.timeout(120000),
+          signal: controller.signal,
         });
+        armIdleTimer();
         console.log(`${req.method} ${url.pathname} -> ${up.name} ${actualModel || '-'} ${upstream.status}`);
         if (!isLastAttempt && (FAILOVER_STATUSES.has(upstream.status) || upstream.status >= 500)) {
           try { await upstream.body?.cancel(); } catch {}
@@ -131,22 +154,50 @@ async function handleProxy(req, res, url) {
           continue;
         }
         const contentType = upstream.headers.get('content-type') || 'application/json';
-        res.writeHead(upstream.status, { 'Content-Type': contentType });
-        if (contentType.includes('application/json') && upstream.body) {
-          const buf = Buffer.from(await upstream.arrayBuffer());
+        if (contentType.includes('application/json')) {
+          // Buffer the whole JSON body BEFORE sending headers, so a body
+          // read failure can still fail over to the next candidate.
+          const parts = [];
+          if (upstream.body) {
+            for await (const chunk of upstream.body) { armIdleTimer(); parts.push(Buffer.from(chunk)); }
+          }
+          const buf = Buffer.concat(parts);
           try { recordStat(up.name, actualModel || model, JSON.parse(buf.toString('utf8')).usage); }
           catch { recordStat(up.name, actualModel || model, null); }
-          res.end(buf);
+          if (!res.writableEnded && !res.headersSent) {
+            res.writeHead(upstream.status, { 'Content-Type': contentType });
+            res.end(buf);
+          }
         } else {
+          // Streaming (e.g. text/event-stream): once headers go out, this
+          // attempt is committed — a mid-stream error ends the response,
+          // it never retries another model/upstream (see catch below).
           recordStat(up.name, actualModel || model, null);
-          if (upstream.body) for await (const chunk of upstream.body) res.write(chunk);
+          res.writeHead(upstream.status, { 'Content-Type': contentType });
+          if (upstream.body) {
+            for await (const chunk of upstream.body) {
+              armIdleTimer();
+              if (!res.writableEnded) res.write(chunk);
+            }
+          }
           res.end();
         }
         return;
       } catch (e) {
         console.log(`${req.method} ${url.pathname} -> ${up.name} ${actualModel || '-'} error: ${e.message} cause=${e.cause ? (e.cause.code || e.cause.message) : ''}`);
+        if (res.headersSent || res.writableEnded) {
+          // Already committed to the client: finish what we have and stop.
+          // Retrying here is what crashed the process on 2026-12-11
+          // (ERR_HTTP_HEADERS_SENT after a mid-stream timeout).
+          try { res.end(); } catch {}
+          return;
+        }
+        if (res.destroyed) return; // client gone; retrying only burns quota
         lastError = e;
         if (isLastAttempt) break;
+      } finally {
+        clearTimeout(idleTimer);
+        res.removeListener('close', onClientClose);
       }
     }
   }
@@ -154,6 +205,18 @@ async function handleProxy(req, res, url) {
 }
 
 const server = http.createServer(async (req, res) => {
+  // A single bad request must never take the process down.
+  res.on('error', () => {});
+  req.on('error', () => {});
+  try {
+    await handleRequest(req, res);
+  } catch (e) {
+    console.log(`request error ${req.method} ${req.url}: ${e && e.message}`);
+    sendJson(res, 500, { error: { message: 'internal gateway error' } });
+  }
+});
+
+async function handleRequest(req, res) {
   const url = new URL(req.url, 'http://localhost');
 
   if (url.pathname === '/health' || url.pathname === '/') {
@@ -187,7 +250,7 @@ const server = http.createServer(async (req, res) => {
   if (UPSTREAMS.length === 0) return sendJson(res, 503, { error: { message: 'upstream not configured' } });
 
   await handleProxy(req, res, url);
-});
+}
 
 server.on('upgrade', (req, socket) => {
   const url = new URL(req.url, 'http://localhost');
