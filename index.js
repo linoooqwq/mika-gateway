@@ -68,24 +68,3 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`mika-gateway listening on 0.0.0.0:${PORT}`);
 });
 
-// Startup egress probes: log which upstream hosts this node can reach.
-(async () => {
-  const hosts = [
-    'https://maas.qianwenaiapi.com/',
-    'https://dashscope.aliyuncs.com/',
-    'https://tokenhub.tencentmaas.com/',
-    'https://api.deepseek.com/',
-    'https://openrouter.ai/',
-    'https://www.google.com/',
-    'https://qianwen-relay.linooo102.workers.dev/__health',
-  ];
-  for (const h of hosts) {
-    const t0 = Date.now();
-    try {
-      const r = await fetch(h, { method: 'GET', signal: AbortSignal.timeout(8000) });
-      console.log(`probe ${h} -> HTTP ${r.status} in ${Date.now() - t0}ms`);
-    } catch (e) {
-      console.log(`probe ${h} -> error ${e.cause ? (e.cause.code || e.cause.message) : e.message} in ${Date.now() - t0}ms`);
-    }
-  }
-})();
