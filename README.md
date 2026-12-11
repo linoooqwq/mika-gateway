@@ -17,12 +17,18 @@ but one big Mika task can burn a model's whole ~1M-token free quota
 that requested model the gateway walks a chain per upstream and moves to
 the next candidate on 401/402/403/404/429/5xx:
 
-- primary (Qianwen): glm-5.4 → kimi-k3.1-pro → deepseek-v4-pro-0813 →
-  qwen3.7-max-2026-06-08
-- fallback (TokenHub): hy4 → step-5 → minimax-m4 → glm-5.3
+- primary (Qianwen): qwen3-coder-flash-2025-07-28 → qwen3-vl-flash →
+  kimi-k3.1-pro → glm-5.4 → deepseek-v4-pro-0813 → qwen3.7-max-2026-06-08
+- fallback (TokenHub): minimax-m3.1-flash → mimo-v2.6-flash → hy4 →
+  step-5 → minimax-m4 → glm-5.3
+
+Chains are ordered fast-first. glm-5.4 led the primary chain briefly on
+2026-12-11, but its deep-thinking generations took 2+ minutes, Mika's
+client disconnected waiting, and task steps stayed at 0 — so fast flash
+models lead and slow flagships sit at the back as quota backstops only.
 
 Mika's settings never change; the log line shows the actual model, e.g.
-`POST /v1/chat/completions -> primary glm-5.4 200`. The built-in chain
+`POST /v1/chat/completions -> primary qwen3-coder-flash-2025-07-28 200`. The built-in chain
 takes precedence over the env model maps for `deepseek-v4.1-flash-1017`
 (the deployed `UPSTREAM2_MODEL_MAP` still maps it to the exhausted
 `hy4-flash`); env maps still apply to all other models, e.g. the vision

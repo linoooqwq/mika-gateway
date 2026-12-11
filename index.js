@@ -37,10 +37,14 @@ function parseModelMap(raw) {
 }
 
 // Requested model -> ordered candidates per upstream (see header comment).
+// Fast flash models first: glm-5.4 led the chain briefly on 2026-12-11 but
+// its deep-thinking generations took 2+ minutes, Mika's client disconnected
+// waiting, and task steps stayed at 0. Slow flagship models sit at the back
+// as quota backstops only.
 const MODEL_ROTATION = {
   'deepseek-v4.1-flash-1017': {
-    primary: ['glm-5.4', 'kimi-k3.1-pro', 'deepseek-v4-pro-0813', 'qwen3.7-max-2026-06-08'],
-    fallback: ['hy4', 'step-5', 'minimax-m4', 'glm-5.3'],
+    primary: ['qwen3-coder-flash-2025-07-28', 'qwen3-vl-flash', 'kimi-k3.1-pro', 'glm-5.4', 'deepseek-v4-pro-0813', 'qwen3.7-max-2026-06-08'],
+    fallback: ['minimax-m3.1-flash', 'mimo-v2.6-flash', 'hy4', 'step-5', 'minimax-m4', 'glm-5.3'],
   },
 };
 
