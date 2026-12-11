@@ -50,6 +50,7 @@ const server = http.createServer(async (req, res) => {
       },
       body: ['GET', 'HEAD'].includes(req.method) ? undefined : body,
     });
+    console.log(`${req.method} ${url.pathname} -> upstream ${upstream.status}`);
     res.writeHead(upstream.status, {
       'Content-Type': upstream.headers.get('content-type') || 'application/json',
     });
@@ -58,6 +59,7 @@ const server = http.createServer(async (req, res) => {
     }
     res.end();
   } catch (e) {
+    console.log(`${req.method} ${url.pathname} -> upstream error: ${e.message} cause=${e.cause ? (e.cause.code || e.cause.message) : ''}`);
     sendJson(res, 502, { error: { message: 'upstream error: ' + e.message } });
   }
 });
