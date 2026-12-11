@@ -3,7 +3,7 @@
 // Upstream configured via env: UPSTREAM_BASE (e.g. https://example.com/v1), UPSTREAM_KEY
 const http = require('http');
 
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || process.env.SERVER_PORT || 3000;
 const GATEWAY_KEY = process.env.GATEWAY_KEY || '';
 const UPSTREAM_BASE = (process.env.UPSTREAM_BASE || '').replace(/\/$/, '');
 const UPSTREAM_KEY = process.env.UPSTREAM_KEY || '';
