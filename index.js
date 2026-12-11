@@ -9,7 +9,6 @@ const fs = require('fs');
 const path = require('path');
 const { handleTools } = require('./tools');
 const { handleRelayHttp, handleDeviceUpgrade } = require('./relay');
-const { acceptWebSocket } = require('./ws');
 const BASE_URL = process.env.BASE_URL || 'https://mika.go.altare.global';
 
 const PORT = process.env.PORT || process.env.SERVER_PORT || 3000;
@@ -159,11 +158,6 @@ const server = http.createServer(async (req, res) => {
 server.on('upgrade', (req, socket) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/device') return handleDeviceUpgrade(req, socket);
-  if (url.pathname === '/ws-echo') {
-    const conn = acceptWebSocket(req, socket, {});
-    if (conn) conn.onMessage(t => conn.sendText('echo:' + t));
-    return;
-  }
   socket.destroy();
 });
 

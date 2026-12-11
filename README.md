@@ -28,3 +28,12 @@ curl -s -X POST https://mika.go.altare.global/tools/run \
 Config lives in .env on the server (never in git):
 GATEWAY_KEY, UPSTREAM_BASE, UPSTREAM_KEY,
 UPSTREAM2_BASE, UPSTREAM2_KEY, UPSTREAM2_MODEL_MAP.
+
+## Remote relay (Link -> Mika)
+Reimplementation of Mika's companions/relay protocol (mika-relay.v2).
+- GET /relay-admin — owner page: enter gateway password, create pairing code,
+  check status, revoke pairing.
+- POST /pair — phone pairs with one-time code, gets deviceToken.
+- GET /device — phone holds outbound WebSocket here (Bearer deviceToken).
+- POST /mcp, /api/v1/* — tunneled to the phone; phone authenticates callers
+  with its own access token. Pairing state in relay-state.json (not in git).
