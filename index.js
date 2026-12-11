@@ -8,6 +8,9 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { handleTools } = require('./tools');
+const { handleRelayHttp, handleDeviceUpgrade } = require('./relay');
+const { acceptWebSocket } = require('./ws');
+const BASE_URL = process.env.BASE_URL || 'https://mika.go.altare.global';
 
 const PORT = process.env.PORT || process.env.SERVER_PORT || 3000;
 const GATEWAY_KEY = process.env.GATEWAY_KEY || '';
@@ -133,6 +136,12 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, stats);
   }
 
+  if (url.pathname === '/pair' || url.pathname === '/mcp' || url.pathname === '/api/v1' ||
+      url.pathname.startsWith('/api/v1/') || url.pathname === '/relay-admin' ||
+      url.pathname.startsWith('/relay/admin/')) {
+    return handleRelayHttp(req, res, url, sendJson, { gatewayKey: GATEWAY_KEY, baseUrl: BASE_URL });
+  }
+
   if (url.pathname.startsWith('/tools/')) {
     if (!authorized(req)) return sendJson(res, 401, { error: { message: 'unauthorized' } });
     return handleTools(req, res, url, sendJson);
@@ -145,6 +154,17 @@ const server = http.createServer(async (req, res) => {
   if (UPSTREAMS.length === 0) return sendJson(res, 503, { error: { message: 'upstream not configured' } });
 
   await handleProxy(req, res, url);
+});
+
+server.on('upgrade', (req, socket) => {
+  const url = new URL(req.url, 'http://localhost');
+  if (url.pathname === '/device') return handleDeviceUpgrade(req, socket);
+  if (url.pathname === '/ws-echo') {
+    const conn = acceptWebSocket(req, socket, {});
+    if (conn) conn.onMessage(t => conn.sendText('echo:' + t));
+    return;
+  }
+  socket.destroy();
 });
 
 server.listen(PORT, '0.0.0.0', () => {
