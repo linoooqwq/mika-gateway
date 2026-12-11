@@ -7,8 +7,28 @@ All endpoints require header: Authorization: Bearer <gateway password>
 ## Model gateway (OpenAI-compatible)
 - POST /v1/chat/completions, GET /v1/models — forwarded to upstream providers
   with automatic failover (primary Qianwen via Cloudflare relay, fallback TokenHub).
-- GET /stats — usage counts per day/model/upstream.
+- GET /stats — usage counts per day/model/upstream (actual model served).
 - GET /health — no auth, liveness + configured upstreams.
+
+### Main-model rotation
+Mika is configured with main/lightweight model `deepseek-v4.1-flash-1017`,
+but one big Mika task can burn a model's whole ~1M-token free quota
+(that model and fallback `hy4-flash` both ran dry on 2026-12-11), so for
+that requested model the gateway walks a chain per upstream and moves to
+the next candidate on 401/402/403/404/429/5xx:
+
+- primary (Qianwen): glm-5.4 → kimi-k3.1-pro → deepseek-v4-pro-0813 →
+  qwen3.7-max-2026-06-08
+- fallback (TokenHub): hy4 → step-5 → minimax-m4 → glm-5.3
+
+Mika's settings never change; the log line shows the actual model, e.g.
+`POST /v1/chat/completions -> primary glm-5.4 200`. The built-in chain
+takes precedence over the env model maps for `deepseek-v4.1-flash-1017`
+(the deployed `UPSTREAM2_MODEL_MAP` still maps it to the exhausted
+`hy4-flash`); env maps still apply to all other models, e.g. the vision
+model `qwen3-vl-plus-2025-12-19` is forwarded as-is on primary and renamed
+by `UPSTREAM2_MODEL_MAP` on fallback. When a chain model runs dry it is
+skipped automatically; edit the chain in index.js when adding fresh quota.
 
 ## Tool computer
 Workspace on the server is ./workspace; commands run there.
@@ -26,7 +46,7 @@ curl -s -X POST https://mika.go.altare.global/tools/run \
   -d '{"command":"echo hello"}'
 
 Config lives in .env on the server (never in git):
-GATEWAY_KEY, UPSTREAM_BASE, UPSTREAM_KEY,
+GATEWAY_KEY, UPSTREAM_BASE, UPSTREAM_KEY, UPSTREAM_MODEL_MAP,
 UPSTREAM2_BASE, UPSTREAM2_KEY, UPSTREAM2_MODEL_MAP.
 
 ## Remote relay (Link -> Mika)

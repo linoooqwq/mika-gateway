@@ -2,7 +2,16 @@
 // Auth: Authorization: Bearer <GATEWAY_KEY>
 // Upstreams via env: UPSTREAM_BASE/UPSTREAM_KEY (primary),
 // UPSTREAM2_BASE/UPSTREAM2_KEY (optional fallback),
-// UPSTREAM2_MODEL_MAP="modelA=modelB,modelC=modelD" (optional rename on fallback).
+// UPSTREAM_MODEL_MAP / UPSTREAM2_MODEL_MAP="modelA=modelB,modelC=modelD"
+// (optional rename per upstream).
+//
+// Main-model rotation: Mika asks for deepseek-v4.1-flash-1017, but a single
+// free-quota model (~1M tokens) can be burned by one big Mika task, so the
+// gateway walks a chain of equivalent models per upstream and moves to the
+// next one on quota/auth/not-found/rate-limit/server errors. The built-in
+// chain wins over the env model maps for this model (the deployed
+// UPSTREAM2_MODEL_MAP still points it at the exhausted hy4-flash); env maps
+// still apply to every other model.
 require('./envload');
 const http = require('http');
 const fs = require('fs');
@@ -14,17 +23,37 @@ const BASE_URL = process.env.BASE_URL || 'https://mika.go.altare.global';
 const PORT = process.env.PORT || process.env.SERVER_PORT || 3000;
 const GATEWAY_KEY = process.env.GATEWAY_KEY || '';
 
-const UPSTREAMS = [];
-if (process.env.UPSTREAM_BASE) {
-  UPSTREAMS.push({ name: 'primary', base: process.env.UPSTREAM_BASE.replace(/\/$/, ''), key: process.env.UPSTREAM_KEY || '', modelMap: {} });
-}
-if (process.env.UPSTREAM2_BASE) {
+function parseModelMap(raw) {
   const modelMap = {};
-  for (const pair of (process.env.UPSTREAM2_MODEL_MAP || '').split(',')) {
+  for (const pair of (raw || '').split(',')) {
     const [a, b] = pair.split('=').map(s => (s || '').trim());
     if (a && b) modelMap[a] = b;
   }
-  UPSTREAMS.push({ name: 'fallback', base: process.env.UPSTREAM2_BASE.replace(/\/$/, ''), key: process.env.UPSTREAM2_KEY || '', modelMap });
+  return modelMap;
+}
+
+// Requested model -> ordered candidates per upstream (see header comment).
+const MODEL_ROTATION = {
+  'deepseek-v4.1-flash-1017': {
+    primary: ['glm-5.4', 'kimi-k3.1-pro', 'deepseek-v4-pro-0813', 'qwen3.7-max-2026-06-08'],
+    fallback: ['hy4', 'step-5', 'minimax-m4', 'glm-5.3'],
+  },
+};
+
+const UPSTREAMS = [];
+if (process.env.UPSTREAM_BASE) {
+  UPSTREAMS.push({ name: 'primary', base: process.env.UPSTREAM_BASE.replace(/\/$/, ''), key: process.env.UPSTREAM_KEY || '', modelMap: parseModelMap(process.env.UPSTREAM_MODEL_MAP) });
+}
+if (process.env.UPSTREAM2_BASE) {
+  UPSTREAMS.push({ name: 'fallback', base: process.env.UPSTREAM2_BASE.replace(/\/$/, ''), key: process.env.UPSTREAM2_KEY || '', modelMap: parseModelMap(process.env.UPSTREAM2_MODEL_MAP) });
+}
+
+// Ordered list of actual models to try on one upstream for a request.
+function candidatesFor(up, model) {
+  const chain = model && MODEL_ROTATION[model] && MODEL_ROTATION[model][up.name];
+  if (chain && chain.length) return chain;
+  if (model && up.modelMap[model]) return [up.modelMap[model]];
+  return [model];
 }
 
 // ---- usage stats (persisted to stats.json, untracked by git) ----
@@ -60,7 +89,8 @@ function authorized(req) {
   return (req.headers['authorization'] || '') === `Bearer ${GATEWAY_KEY}`;
 }
 
-const FAILOVER_STATUSES = new Set([401, 403, 404, 429]);
+// 402 included: TokenHub reports exhausted free quota as 402.
+const FAILOVER_STATUSES = new Set([401, 402, 403, 404, 429]);
 
 async function handleProxy(req, res, url) {
   const chunks = [];
@@ -72,48 +102,52 @@ async function handleProxy(req, res, url) {
   let lastError = null;
   for (let i = 0; i < UPSTREAMS.length; i++) {
     const up = UPSTREAMS[i];
-    const isLast = i === UPSTREAMS.length - 1;
-    let body = rawBody;
-    if (model && up.modelMap[model]) {
+    const candidates = candidatesFor(up, model);
+    for (let j = 0; j < candidates.length; j++) {
+      const actualModel = candidates[j];
+      const isLastAttempt = i === UPSTREAMS.length - 1 && j === candidates.length - 1;
+      let body = rawBody;
+      if (model && actualModel && actualModel !== model) {
+        try {
+          const parsed = JSON.parse(rawBody.toString('utf8'));
+          parsed.model = actualModel;
+          body = Buffer.from(JSON.stringify(parsed));
+        } catch {}
+      }
       try {
-        const parsed = JSON.parse(rawBody.toString('utf8'));
-        parsed.model = up.modelMap[model];
-        body = Buffer.from(JSON.stringify(parsed));
-      } catch {}
-    }
-    try {
-      const upstream = await fetch(up.base + url.pathname.slice(3) + url.search, {
-        method: req.method,
-        headers: {
-          'Content-Type': req.headers['content-type'] || 'application/json',
-          ...(up.key ? { Authorization: `Bearer ${up.key}` } : {}),
-        },
-        body: ['GET', 'HEAD'].includes(req.method) ? undefined : body,
-        signal: AbortSignal.timeout(120000),
-      });
-      console.log(`${req.method} ${url.pathname} -> ${up.name} ${upstream.status}`);
-      if (!isLast && (FAILOVER_STATUSES.has(upstream.status) || upstream.status >= 500)) {
-        try { await upstream.body?.cancel(); } catch {}
-        lastError = new Error(`${up.name} returned ${upstream.status}`);
-        continue;
+        const upstream = await fetch(up.base + url.pathname.slice(3) + url.search, {
+          method: req.method,
+          headers: {
+            'Content-Type': req.headers['content-type'] || 'application/json',
+            ...(up.key ? { Authorization: `Bearer ${up.key}` } : {}),
+          },
+          body: ['GET', 'HEAD'].includes(req.method) ? undefined : body,
+          signal: AbortSignal.timeout(120000),
+        });
+        console.log(`${req.method} ${url.pathname} -> ${up.name} ${actualModel || '-'} ${upstream.status}`);
+        if (!isLastAttempt && (FAILOVER_STATUSES.has(upstream.status) || upstream.status >= 500)) {
+          try { await upstream.body?.cancel(); } catch {}
+          lastError = new Error(`${up.name} ${actualModel || '-'} returned ${upstream.status}`);
+          continue;
+        }
+        const contentType = upstream.headers.get('content-type') || 'application/json';
+        res.writeHead(upstream.status, { 'Content-Type': contentType });
+        if (contentType.includes('application/json') && upstream.body) {
+          const buf = Buffer.from(await upstream.arrayBuffer());
+          try { recordStat(up.name, actualModel || model, JSON.parse(buf.toString('utf8')).usage); }
+          catch { recordStat(up.name, actualModel || model, null); }
+          res.end(buf);
+        } else {
+          recordStat(up.name, actualModel || model, null);
+          if (upstream.body) for await (const chunk of upstream.body) res.write(chunk);
+          res.end();
+        }
+        return;
+      } catch (e) {
+        console.log(`${req.method} ${url.pathname} -> ${up.name} ${actualModel || '-'} error: ${e.message} cause=${e.cause ? (e.cause.code || e.cause.message) : ''}`);
+        lastError = e;
+        if (isLastAttempt) break;
       }
-      const contentType = upstream.headers.get('content-type') || 'application/json';
-      res.writeHead(upstream.status, { 'Content-Type': contentType });
-      if (contentType.includes('application/json') && upstream.body) {
-        const buf = Buffer.from(await upstream.arrayBuffer());
-        try { recordStat(up.name, model, JSON.parse(buf.toString('utf8')).usage); }
-        catch { recordStat(up.name, model, null); }
-        res.end(buf);
-      } else {
-        recordStat(up.name, model, null);
-        if (upstream.body) for await (const chunk of upstream.body) res.write(chunk);
-        res.end();
-      }
-      return;
-    } catch (e) {
-      console.log(`${req.method} ${url.pathname} -> ${up.name} error: ${e.message} cause=${e.cause ? (e.cause.code || e.cause.message) : ''}`);
-      lastError = e;
-      if (isLast) break;
     }
   }
   sendJson(res, 502, { error: { message: 'all upstreams failed: ' + (lastError ? lastError.message : 'none configured') } });
