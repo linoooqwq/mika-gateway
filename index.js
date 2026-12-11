@@ -7,6 +7,7 @@ require('./envload');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { handleTools } = require('./tools');
 
 const PORT = process.env.PORT || process.env.SERVER_PORT || 3000;
 const GATEWAY_KEY = process.env.GATEWAY_KEY || '';
@@ -130,6 +131,11 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/stats') {
     if (!authorized(req)) return sendJson(res, 401, { error: { message: 'unauthorized' } });
     return sendJson(res, 200, stats);
+  }
+
+  if (url.pathname.startsWith('/tools/')) {
+    if (!authorized(req)) return sendJson(res, 401, { error: { message: 'unauthorized' } });
+    return handleTools(req, res, url, sendJson);
   }
 
   if (!url.pathname.startsWith('/v1/')) {
