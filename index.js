@@ -77,6 +77,7 @@ server.listen(PORT, '0.0.0.0', () => {
     'https://api.deepseek.com/',
     'https://openrouter.ai/',
     'https://www.google.com/',
+    'https://qianwen-relay.linooo102.workers.dev/__health',
   ];
   for (const h of hosts) {
     const t0 = Date.now();
