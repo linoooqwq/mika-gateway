@@ -1,4 +1,30 @@
 # mika-gateway
 
-Private OpenAI-compatible model gateway. Requires `Authorization: Bearer <GATEWAY_KEY>`.
-Configure upstream via environment variables: `UPSTREAM_BASE`, `UPSTREAM_KEY`, `GATEWAY_KEY`.
+Private gateway + tool computer for Mika, hosted on Altare (Singapore).
+Base URL: https://mika.go.altare.global
+All endpoints require header: Authorization: Bearer <gateway password>
+
+## Model gateway (OpenAI-compatible)
+- POST /v1/chat/completions, GET /v1/models — forwarded to upstream providers
+  with automatic failover (primary Qianwen via Cloudflare relay, fallback TokenHub).
+- GET /stats — usage counts per day/model/upstream.
+- GET /health — no auth, liveness + configured upstreams.
+
+## Tool computer
+Workspace on the server is ./workspace; commands run there.
+- POST /tools/run — JSON {"command":"...", "timeoutMs":60000}
+  Returns {"exitCode":0,"stdout":"...","stderr":"...","timedOut":false}.
+- GET /tools/files?path=subdir — list files.
+- GET /tools/file?path=file.txt — read a text file.
+- POST /tools/file — JSON {"path":"file.txt","content":"..."} — write a text file.
+- POST /tools/fetch — JSON {"url":"https://..."} — fetch a web page as plain text.
+
+Example:
+curl -s -X POST https://mika.go.altare.global/tools/run \
+  -H "Authorization: Bearer <gateway password>" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"echo hello"}'
+
+Config lives in .env on the server (never in git):
+GATEWAY_KEY, UPSTREAM_BASE, UPSTREAM_KEY,
+UPSTREAM2_BASE, UPSTREAM2_KEY, UPSTREAM2_MODEL_MAP.
