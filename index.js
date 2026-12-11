@@ -1,70 +1,146 @@
-// Private OpenAI-compatible gateway for Mika.
+// Private OpenAI-compatible gateway for Mika, with upstream failover + usage stats.
 // Auth: Authorization: Bearer <GATEWAY_KEY>
-// Upstream configured via env: UPSTREAM_BASE (e.g. https://example.com/v1), UPSTREAM_KEY
+// Upstreams via env: UPSTREAM_BASE/UPSTREAM_KEY (primary),
+// UPSTREAM2_BASE/UPSTREAM2_KEY (optional fallback),
+// UPSTREAM2_MODEL_MAP="modelA=modelB,modelC=modelD" (optional rename on fallback).
 require('./envload');
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 
 const PORT = process.env.PORT || process.env.SERVER_PORT || 3000;
 const GATEWAY_KEY = process.env.GATEWAY_KEY || '';
-const UPSTREAM_BASE = (process.env.UPSTREAM_BASE || '').replace(/\/$/, '');
-const UPSTREAM_KEY = process.env.UPSTREAM_KEY || '';
+
+const UPSTREAMS = [];
+if (process.env.UPSTREAM_BASE) {
+  UPSTREAMS.push({ name: 'primary', base: process.env.UPSTREAM_BASE.replace(/\/$/, ''), key: process.env.UPSTREAM_KEY || '', modelMap: {} });
+}
+if (process.env.UPSTREAM2_BASE) {
+  const modelMap = {};
+  for (const pair of (process.env.UPSTREAM2_MODEL_MAP || '').split(',')) {
+    const [a, b] = pair.split('=').map(s => (s || '').trim());
+    if (a && b) modelMap[a] = b;
+  }
+  UPSTREAMS.push({ name: 'fallback', base: process.env.UPSTREAM2_BASE.replace(/\/$/, ''), key: process.env.UPSTREAM2_KEY || '', modelMap });
+}
+
+// ---- usage stats (persisted to stats.json, untracked by git) ----
+const STATS_FILE = path.join(__dirname, 'stats.json');
+let stats = {};
+try { stats = JSON.parse(fs.readFileSync(STATS_FILE, 'utf8')); } catch {}
+let statsDirty = false;
+function recordStat(upstreamName, model, usage) {
+  const day = new Date().toISOString().slice(0, 10);
+  stats[day] = stats[day] || {};
+  const k = `${upstreamName}:${model || 'unknown'}`;
+  const s = stats[day][k] = stats[day][k] || { requests: 0, promptTokens: 0, completionTokens: 0 };
+  s.requests += 1;
+  if (usage) {
+    s.promptTokens += usage.prompt_tokens || 0;
+    s.completionTokens += usage.completion_tokens || 0;
+  }
+  statsDirty = true;
+}
+setInterval(() => {
+  if (!statsDirty) return;
+  statsDirty = false;
+  fs.writeFile(STATS_FILE, JSON.stringify(stats, null, 2), () => {});
+}, 10000).unref();
 
 function sendJson(res, code, obj) {
-  const body = JSON.stringify(obj);
   res.writeHead(code, { 'Content-Type': 'application/json' });
-  res.end(body);
+  res.end(JSON.stringify(obj));
+}
+
+function authorized(req) {
+  if (!GATEWAY_KEY) return true;
+  return (req.headers['authorization'] || '') === `Bearer ${GATEWAY_KEY}`;
+}
+
+const FAILOVER_STATUSES = new Set([401, 403, 404, 429]);
+
+async function handleProxy(req, res, url) {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  const rawBody = Buffer.concat(chunks);
+  let model = null;
+  try { model = JSON.parse(rawBody.toString('utf8')).model || null; } catch {}
+
+  let lastError = null;
+  for (let i = 0; i < UPSTREAMS.length; i++) {
+    const up = UPSTREAMS[i];
+    const isLast = i === UPSTREAMS.length - 1;
+    let body = rawBody;
+    if (model && up.modelMap[model]) {
+      try {
+        const parsed = JSON.parse(rawBody.toString('utf8'));
+        parsed.model = up.modelMap[model];
+        body = Buffer.from(JSON.stringify(parsed));
+      } catch {}
+    }
+    try {
+      const upstream = await fetch(up.base + url.pathname.slice(3) + url.search, {
+        method: req.method,
+        headers: {
+          'Content-Type': req.headers['content-type'] || 'application/json',
+          ...(up.key ? { Authorization: `Bearer ${up.key}` } : {}),
+        },
+        body: ['GET', 'HEAD'].includes(req.method) ? undefined : body,
+        signal: AbortSignal.timeout(120000),
+      });
+      console.log(`${req.method} ${url.pathname} -> ${up.name} ${upstream.status}`);
+      if (!isLast && (FAILOVER_STATUSES.has(upstream.status) || upstream.status >= 500)) {
+        try { await upstream.body?.cancel(); } catch {}
+        lastError = new Error(`${up.name} returned ${upstream.status}`);
+        continue;
+      }
+      const contentType = upstream.headers.get('content-type') || 'application/json';
+      res.writeHead(upstream.status, { 'Content-Type': contentType });
+      if (contentType.includes('application/json') && upstream.body) {
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        try { recordStat(up.name, model, JSON.parse(buf.toString('utf8')).usage); }
+        catch { recordStat(up.name, model, null); }
+        res.end(buf);
+      } else {
+        recordStat(up.name, model, null);
+        if (upstream.body) for await (const chunk of upstream.body) res.write(chunk);
+        res.end();
+      }
+      return;
+    } catch (e) {
+      console.log(`${req.method} ${url.pathname} -> ${up.name} error: ${e.message} cause=${e.cause ? (e.cause.code || e.cause.message) : ''}`);
+      lastError = e;
+      if (isLast) break;
+    }
+  }
+  sendJson(res, 502, { error: { message: 'all upstreams failed: ' + (lastError ? lastError.message : 'none configured') } });
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
 
   if (url.pathname === '/health' || url.pathname === '/') {
-    return sendJson(res, 200, { ok: true, service: 'mika-gateway', upstreamConfigured: Boolean(UPSTREAM_BASE) });
+    return sendJson(res, 200, {
+      ok: true, service: 'mika-gateway',
+      upstreamConfigured: UPSTREAMS.length > 0,
+      upstreams: UPSTREAMS.map(u => u.name),
+    });
+  }
+
+  if (url.pathname === '/stats') {
+    if (!authorized(req)) return sendJson(res, 401, { error: { message: 'unauthorized' } });
+    return sendJson(res, 200, stats);
   }
 
   if (!url.pathname.startsWith('/v1/')) {
     return sendJson(res, 404, { error: { message: 'not found' } });
   }
+  if (!authorized(req)) return sendJson(res, 401, { error: { message: 'unauthorized' } });
+  if (UPSTREAMS.length === 0) return sendJson(res, 503, { error: { message: 'upstream not configured' } });
 
-  if (GATEWAY_KEY) {
-    const auth = req.headers['authorization'] || '';
-    if (auth !== `Bearer ${GATEWAY_KEY}`) {
-      return sendJson(res, 401, { error: { message: 'unauthorized' } });
-    }
-  }
-
-  if (!UPSTREAM_BASE) {
-    return sendJson(res, 503, { error: { message: 'upstream not configured' } });
-  }
-
-  const chunks = [];
-  for await (const c of req) chunks.push(c);
-  const body = Buffer.concat(chunks);
-
-  try {
-    const upstream = await fetch(UPSTREAM_BASE + url.pathname.slice(3) + url.search, {
-      method: req.method,
-      headers: {
-        'Content-Type': req.headers['content-type'] || 'application/json',
-        ...(UPSTREAM_KEY ? { Authorization: `Bearer ${UPSTREAM_KEY}` } : {}),
-      },
-      body: ['GET', 'HEAD'].includes(req.method) ? undefined : body,
-    });
-    console.log(`${req.method} ${url.pathname} -> upstream ${upstream.status}`);
-    res.writeHead(upstream.status, {
-      'Content-Type': upstream.headers.get('content-type') || 'application/json',
-    });
-    if (upstream.body) {
-      for await (const chunk of upstream.body) res.write(chunk);
-    }
-    res.end();
-  } catch (e) {
-    console.log(`${req.method} ${url.pathname} -> upstream error: ${e.message} cause=${e.cause ? (e.cause.code || e.cause.message) : ''}`);
-    sendJson(res, 502, { error: { message: 'upstream error: ' + e.message } });
-  }
+  await handleProxy(req, res, url);
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`mika-gateway listening on 0.0.0.0:${PORT}`);
+  console.log(`mika-gateway listening on 0.0.0.0:${PORT}, upstreams: ${UPSTREAMS.map(u => u.name).join(', ') || 'none'}`);
 });
-
