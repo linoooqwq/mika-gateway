@@ -1,6 +1,7 @@
 // Private OpenAI-compatible gateway for Mika.
 // Auth: Authorization: Bearer <GATEWAY_KEY>
 // Upstream configured via env: UPSTREAM_BASE (e.g. https://example.com/v1), UPSTREAM_KEY
+require('./envload');
 const http = require('http');
 
 const PORT = process.env.PORT || process.env.SERVER_PORT || 3000;
