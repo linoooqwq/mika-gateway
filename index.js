@@ -19,6 +19,8 @@ const path = require('path');
 const { handleTools } = require('./tools');
 const auto = require('./auto');
 const { handleRelayHttp, handleDeviceUpgrade } = require('./relay');
+const { acceptWebSocket } = require('./ws');
+const { RelayServer } = require('./today-drop/relay-server/dist/relay');
 const BASE_URL = process.env.BASE_URL || 'https://mika.go.altare.global';
 
 const PORT = process.env.PORT || process.env.SERVER_PORT || 3000;
@@ -307,6 +309,36 @@ async function handleModels(req, res) {
   return sendJson(res, 200, { object: 'list', data: virtual });
 }
 
+// ---- nx2a-lan relay (remote LAN play for nx2androidX) ----
+// One RelayServer per process, mounted on the same HTTPS port at /nx2a-lan.
+// Uses the built-in ws.js (no new dependency); relay.ts only needs the small
+// transport interface, so the compiled dist/ is committed (Altare deploys by
+// git pull + restart, no build step). Rebuild with: npm run build:relay
+let nx2aLanRelay = null;
+function handleNx2aLanUpgrade(req, socket, head) {
+  if (!nx2aLanRelay) { nx2aLanRelay = new RelayServer(); nx2aLanRelay.start(); }
+  // Bytes Node already read past the upgrade headers belong to the first
+  // WebSocket frame; hand them back so ws.js sees them.
+  if (head && head.length) socket.unshift(head);
+  const conn = acceptWebSocket(req, socket, { maxMessage: 64 * 1024 });
+  if (!conn) return;
+  const session = nx2aLanRelay.connect({
+    sendText: text => conn.sendText(text),
+    sendBinary: frame => conn.sendBinary(frame),
+    close: (code, reason) => conn.close(code, reason),
+  }, { remoteAddress: socket.remoteAddress });
+  conn.onMessage(data => {
+    try { nx2aLanRelay.receive(session, data); }
+    catch { conn.destroy(); }
+  });
+  conn.onClose(() => nx2aLanRelay.disconnect(session));
+}
+function lanRelayStatus() {
+  if (!nx2aLanRelay) return { rooms: 0, sessions: 0 };
+  const s = nx2aLanRelay.stats();
+  return { rooms: nx2aLanRelay.roomCodes().length, sessions: nx2aLanRelay.sessionCount(), framesRelayed: s.framesRelayed, framesDropped: s.framesDropped };
+}
+
 const server = http.createServer(async (req, res) => {
   // A single bad request must never take the process down.
   res.on('error', () => {});
@@ -328,6 +360,7 @@ async function handleRequest(req, res) {
       upstreamConfigured: UPSTREAMS.length > 0,
       upstreams: UPSTREAMS.map(u => u.name),
       auto: true,
+      lanRelay: lanRelayStatus(),
     };
     // Circuit/provider detail only for authenticated callers.
     if (url.searchParams.get('detail') === '1') {
@@ -371,9 +404,10 @@ async function handleRequest(req, res) {
   await handleProxy(req, res, url);
 }
 
-server.on('upgrade', (req, socket) => {
+server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/device') return handleDeviceUpgrade(req, socket);
+  if (url.pathname === '/nx2a-lan') return handleNx2aLanUpgrade(req, socket, head);
   socket.destroy();
 });
 

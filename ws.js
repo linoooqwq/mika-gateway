@@ -20,6 +20,10 @@ function acceptWebSocket(req, socket, { subprotocol = null, maxMessage = 2 * 102
   let buffer = Buffer.alloc(0);
   let fragments = [];
   let fragmentBytes = 0;
+  // Opcode of the first fragment of the message being assembled (0x1 text,
+  // 0x2 binary); continuations (0x0) keep it. Text is delivered as a string
+  // (as before), binary as a Buffer so arbitrary bytes round-trip intact.
+  let fragmentOpcode = 0x1;
   let closed = false;
 
   function sendFrame(opcode, payload) {
@@ -35,8 +39,22 @@ function acceptWebSocket(req, socket, { subprotocol = null, maxMessage = 2 * 102
 
   const conn = {
     sendText(text) { sendFrame(0x1, Buffer.from(text, 'utf8')); },
+    sendBinary(payload) { sendFrame(0x2, Buffer.isBuffer(payload) ? payload : Buffer.from(payload)); },
     ping() { sendFrame(0x9, Buffer.alloc(0)); },
-    close() { if (!closed) { try { sendFrame(0x8, Buffer.alloc(0)); } catch {} socket.end(); } },
+    close(code, reason) {
+      if (closed) return;
+      try {
+        let payload = Buffer.alloc(0);
+        if (typeof code === 'number') {
+          const r = reason ? Buffer.from(String(reason), 'utf8') : Buffer.alloc(0);
+          payload = Buffer.alloc(2 + r.length);
+          payload.writeUInt16BE(code, 0);
+          r.copy(payload, 2);
+        }
+        sendFrame(0x8, payload);
+      } catch {}
+      socket.end();
+    },
     destroy() { socket.destroy(); },
     onMessage(fn) { handlers.message = fn; },
     onClose(fn) { handlers.close = fn; },
@@ -80,13 +98,14 @@ function acceptWebSocket(req, socket, { subprotocol = null, maxMessage = 2 * 102
       if (opcode === 0xA) { if (handlers.pong) handlers.pong(); continue; }
       if (opcode === 0x8) { conn.close(); emitClose(); return; }        // close
       if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) {
+        if (opcode !== 0x0) fragmentOpcode = opcode;
         fragments.push(payload);
         fragmentBytes += payload.length;
         if (fragmentBytes > maxMessage) { conn.destroy(); return; }
         if (fin) {
           const msg = Buffer.concat(fragments);
           fragments = []; fragmentBytes = 0;
-          if (handlers.message) handlers.message(msg.toString('utf8'));
+          if (handlers.message) handlers.message(fragmentOpcode === 0x2 ? msg : msg.toString('utf8'));
         }
         continue;
       }
