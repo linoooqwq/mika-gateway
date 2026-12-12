@@ -7,7 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-const hits = { qianwen: [], tokenhub: [], groq: [], baichuan: [], bailian: [], grexlabs: [], gemini: [], cloudflare: [], openrouter: [], howtofix: [] };
+const hits = { qianwen: [], tokenhub: [], groq: [], baichuan: [], bailian: [], grexlabs: [], malibu: [], gemini: [], cloudflare: [], openrouter: [], howtofix: [] };
 let behavior = {}; // "provider:model" -> {status, body, stream}
 function mock(name) {
   return http.createServer((req, res) => {
@@ -53,6 +53,7 @@ async function main() {
     PROVIDER_GROQ_BASE: `http://127.0.0.1:${ports.groq}/openai/v1`, PROVIDER_GROQ_KEY: 'k3',
     PROVIDER_BAICHUAN_BASE: `http://127.0.0.1:${ports.baichuan}/v1`, PROVIDER_BAICHUAN_KEY: 'k4',
     PROVIDER_BAILIAN_BASE: `http://127.0.0.1:${ports.bailian}/v1`, PROVIDER_BAILIAN_KEY: 'k9',
+    PROVIDER_MALIBU_BASE: `http://127.0.0.1:${ports.malibu}/v1`, PROVIDER_MALIBU_KEY: 'k10',
     PROVIDER_GEMINI_BASE: `http://127.0.0.1:${ports.gemini}/v1beta/openai`, PROVIDER_GEMINI_KEY: 'k5',
     PROVIDER_CLOUDFLARE_BASE: `http://127.0.0.1:${ports.cloudflare}/ai/v1`, PROVIDER_CLOUDFLARE_KEY: 'k6', PROVIDER_CLOUDFLARE_ACCOUNT_ID: 'acct-test',
     PROVIDER_OPENROUTER_BASE: `http://127.0.0.1:${ports.openrouter}/api/v1`, PROVIDER_OPENROUTER_KEY: 'k7',
@@ -191,7 +192,7 @@ async function main() {
     }
 
     // 1b. groq 429 quota -> auto-switch to qianwen; 2. circuit skips groq next time
-    for (const [p, m] of [['gemini','gemini-3.5-flash-lite'],['groq','openai/gpt-oss-120b'],['gemini','gemini-3.5-flash'],['howtofix','deepseek-v4.1-flash-1017'],['cloudflare','@cf/qwen/qwen2.5-coder-32b-instruct'],['openrouter','openrouter/free'],['howtofix','qwen3.7-max'],['openrouter','meta/muse-ember-1.1:free']])
+    for (const [p, m] of [['gemini','gemini-3.5-flash-lite'],['groq','openai/gpt-oss-120b'],['gemini','gemini-3.5-flash'],['howtofix','deepseek-v4.1-flash-1017'],['cloudflare','@cf/qwen/qwen2.5-coder-32b-instruct'],['openrouter','openrouter/free'],['howtofix','qwen3.7-max'],['openrouter','meta/muse-ember-1.1:free'],['malibu','llama-3.2-3b']])
       behavior[`${p}:${m}`] = { status: 429, body: { error: { message: 'quota exceeded' } } };
     {
       const before = hits.groq.length;
@@ -246,6 +247,7 @@ async function main() {
         behavior[`tokenhub:${m}`] = { status: 402, body: { error: { message: 'insufficient balance' } } };
       for (const m of ['deepseek/deepseek-v4:free', 'moonshotai/kimi-k4:free', 'zhipu/glm-5.3:free'])
         behavior[`grexlabs:${m}`] = { status: 429, body: { error: { message: 'quota exceeded' } } };
+      behavior['malibu:llama-3.2-3b'] = { status: 429, body: { error: { message: 'quota exceeded' } } };
       const r = await call({ model: 'auto', messages: msg, tools: [{ type: 'function', function: { name: 'f' } }] });
       check('all-fail returns 502 with tried[] and baichuan filtered for tools', () => {
         assert.strictEqual(r.status, 502);

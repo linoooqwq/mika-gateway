@@ -125,6 +125,18 @@ const PROVIDERS = {
     optional: true,
     reset: null,
   },
+  malibu: {
+    // Malibu: 1M free tokens/day on the Apple Silicon pool (llama-3.2-3b
+    // verified 200 on 2026-12-12 09:13). Key via PROVIDER_MALIBU_KEY.
+    // NOTE 2026-12-12 23:56: the pool was not advertising any model
+    // (chat returned 404 model_not_found for llama-3.2-3b and
+    // inkling-2-mini; auth itself passed). The chain failover + circuit
+    // breaker skip it while down and pick it up when the pool is back.
+    base: process.env.PROVIDER_MALIBU_BASE || 'https://api.malibu.tech/v1',
+    key: process.env.PROVIDER_MALIBU_KEY || '',
+    optional: true,
+    reset: { utcHour: 0 },
+  },
 };
 
 // Candidate fields: provider, model (whitelist: free models only),
@@ -146,6 +158,7 @@ const DEFAULT_CHAINS = {
     { provider: 'openrouter', model: 'openrouter/free', bucket: 'daily', priority: 40, supportsTools: false, supportsVision: false, contextWindow: 262144 },
     { provider: 'howtofix', model: 'qwen3.7-max', bucket: 'daily', priority: 45, supportsTools: true, supportsVision: false, contextWindow: 262144 },
     { provider: 'openrouter', model: 'meta/muse-ember-1.1:free', bucket: 'daily', priority: 50, supportsTools: false, supportsVision: true, contextWindow: 1048576 },
+    { provider: 'malibu', model: 'llama-3.2-3b', bucket: 'daily', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 131072 },
     // TeleAI one-time package expiring 2027-01-05 — earliest onetime
     // expiry, so the bucket sort burns it before Qianwen (2027-01-07).
     // 1M context, ~967M tokens left. Pure text only, no tools yet.
