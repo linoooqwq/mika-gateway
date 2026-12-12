@@ -208,27 +208,61 @@ function nextResetMs(provider, now = Date.now()) {
 
 const QUOTA_RE = /quota|insufficient|balance|exhaust|credit|额度|余额/i;
 const POOL_RE = /capacity|pool|overloaded|no_provider|at capacity/i;
+// Region/geo blocks are a property of where the gateway runs, not of the
+// request: e.g. Gemini from the Altare Singapore node answers 400
+// FAILED_PRECONDITION "User location is not supported for the API use."
+// Retrying the same provider is pointless, but the next candidate (other
+// provider, other region) may work fine, so fail over and park the model.
+const REGION_RE = /FAILED_PRECONDITION|user location is not supported|location is not supported|not supported in your (country|region)|unsupported (country|region|location)|(country|region|location)[^.]{0,40}not supported|not available in your (country|region)|geo.?restrict/i;
+// Candidate-specific 400s: this model/provider rejects a feature the
+// request uses (tools, image input, response_format, ...). Another
+// candidate may accept it, so fail over — but do NOT trip the circuit:
+// the same model may serve a plainer request fine (noTrip).
+const PARAM_UNSUPPORTED_RE = /(does not support|do not support|not supported|unsupported|not allowed|not permitted)[^.]{0,80}(tool|function|image|vision|audio|response_format|parameter|param|max_tokens|temperature|stream|seed|logprobs)|(tool|function calling|image|vision|response_format)[^.]{0,40}(does not support|not supported|unsupported)/i;
+const CONTEXT_RE = /context[_ ]length|maximum context|too many tokens|input is too long|prompt is too long/i;
+const PERMISSION_RE = /permission|forbidden|access denied|not authorized|unauthorized for|无权限|没有权限/i;
 
-// Classify an upstream failure -> {reason, cooldownMs, permanent, alert}.
+// Classify an upstream failure ->
+// {reason, cooldownMs, permanent, alert, failover, noTrip}.
+// failover=false means: return the upstream error to the client as-is
+// (true client/parameter errors — retrying other candidates would only
+// mask the bug). Everything provider-side fails over to the next candidate.
 // 401 is split: quota-flavoured body = wait for reset; anything else is a
 // dead key = permanent + alert (audit fix; e.g. Qiniu's 401).
 function classifyFailure(provider, status, bodyText, headers) {
   const body = bodyText || '';
-  if (status === 404) return { reason: 'model_not_found', permanent: true };
+  if (status === 404) return { reason: 'model_not_found', permanent: true, failover: true };
+  if (status === 400 || status === 422) {
+    if (REGION_RE.test(body)) return { reason: 'region_unsupported', cooldownMs: 24 * 3600000, failover: true };
+    if (CONTEXT_RE.test(body)) return { reason: 'context_too_long', failover: true, noTrip: true };
+    if (PARAM_UNSUPPORTED_RE.test(body)) return { reason: 'param_unsupported', failover: true, noTrip: true };
+    return { reason: 'bad_request', failover: false };
+  }
   if (status === 429) {
-    if (POOL_RE.test(body)) return { reason: 'pool_full', cooldownMs: 300000 };
+    if (POOL_RE.test(body)) return { reason: 'pool_full', cooldownMs: 300000, failover: true };
     const retryAfter = headers && Number(headers.get && headers.get('retry-after'));
-    if (retryAfter > 0) return { reason: 'rate_limited', cooldownMs: retryAfter * 1000 };
-    if (QUOTA_RE.test(body)) return quotaCooldown(provider);
-    return { reason: 'rate_limited', cooldownMs: 60000 };
+    if (retryAfter > 0) return { reason: 'rate_limited', cooldownMs: retryAfter * 1000, failover: true };
+    if (QUOTA_RE.test(body)) return { ...quotaCooldown(provider), failover: true };
+    return { reason: 'rate_limited', cooldownMs: 60000, failover: true };
   }
   if (status === 401) {
-    if (QUOTA_RE.test(body)) return quotaCooldown(provider);
-    return { reason: 'key_invalid', permanent: true, alert: true };
+    if (QUOTA_RE.test(body)) return { ...quotaCooldown(provider), failover: true };
+    return { reason: 'key_invalid', permanent: true, alert: true, failover: true };
   }
-  if (status === 402 || status === 403) return quotaCooldown(provider);
-  if (status >= 500) return { reason: 'server_error', cooldownMs: 30000 };
-  return { reason: `http_${status}`, cooldownMs: 30000 };
+  if (status === 402) return { ...quotaCooldown(provider), failover: true };
+  if (status === 403) {
+    // Quota first (Qianwen reports exhausted free quota as 403), then
+    // region blocks, then key/model permission: a permission 403 will not
+    // heal by waiting for a quota reset, so park it permanently + alert
+    // instead of mislabelling it quota_exhausted.
+    if (QUOTA_RE.test(body)) return { ...quotaCooldown(provider), failover: true };
+    if (REGION_RE.test(body)) return { reason: 'region_unsupported', cooldownMs: 24 * 3600000, failover: true };
+    if (PERMISSION_RE.test(body)) return { reason: 'permission_denied', permanent: true, alert: true, failover: true };
+    return { ...quotaCooldown(provider), failover: true };
+  }
+  if (status === 408) return { reason: 'timeout', cooldownMs: 60000, failover: true };
+  if (status >= 500) return { reason: 'server_error', cooldownMs: 30000, failover: true };
+  return { reason: `http_${status}`, cooldownMs: 30000, failover: true };
 }
 
 function quotaCooldown(provider) {
@@ -239,7 +273,7 @@ function quotaCooldown(provider) {
 }
 
 function classifyNetworkError() {
-  return { reason: 'timeout', cooldownMs: 60000 };
+  return { reason: 'timeout', cooldownMs: 60000, failover: true };
 }
 
 function hasImage(parsed) {

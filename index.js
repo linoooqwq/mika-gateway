@@ -175,10 +175,31 @@ async function handleProxy(req, res, url) {
       });
       armIdleTimer();
       console.log(`${req.method} ${url.pathname} -> ${att.label} ${actualModel || '-'} ${upstream.status}`);
+      // Auto: classify every error status, including 400. Provider-side
+      // failures (quota, region block, model rejecting a parameter, ...)
+      // move to the next candidate; a true client/parameter 400 is
+      // returned as-is instead of being masked by retries. Total failure
+      // becomes 502 + tried[].
+      if (isAuto && upstream.status >= 400) {
+        let errText = '';
+        try { errText = await upstream.text(); } catch {}
+        const cls = auto.classifyFailure(att.provider, upstream.status, errText.slice(0, 2000), upstream.headers);
+        recordStat(att.label, actualModel || model, null, 'failed', cls.reason);
+        if (!cls.failover) {
+          if (!res.writableEnded && !res.headersSent) {
+            res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') || 'application/json' });
+            res.end(errText);
+          }
+          return;
+        }
+        if (!cls.noTrip) auto.tripCircuit(att.provider, actualModel, cls.cooldownMs, cls.reason, cls);
+        tried.push({ provider: att.provider, model: actualModel, status: upstream.status, reason: cls.reason });
+        lastError = new Error(`${att.label} ${actualModel || '-'} returned ${upstream.status}`);
+        continue;
+      }
       const failed = FAILOVER_STATUSES.has(upstream.status) || upstream.status >= 500;
       // Legacy: the last attempt's response passes through as-is.
-      // Auto: every failure moves on; total failure becomes 502 + tried[].
-      if (failed && (isAuto || !isLastAttempt)) {
+      if (failed && !isLastAttempt) {
         let errText = '';
         try { errText = (await upstream.text()).slice(0, 2000); } catch {}
         const cls = auto.classifyFailure(att.provider, upstream.status, errText, upstream.headers);

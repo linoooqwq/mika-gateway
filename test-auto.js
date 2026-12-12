@@ -98,6 +98,28 @@ async function main() {
         assert(v.some(c => c.provider === p), p);
       assert(v.filter(c => c.bucket === 'daily').length >= 4);
     });
+    check('400 region block fails over, true bad request does not', () => {
+      const region = a.classifyFailure('gemini', 400,
+        '{"error":{"code":400,"message":"User location is not supported for the API use.","status":"FAILED_PRECONDITION"}}');
+      assert.strictEqual(region.reason, 'region_unsupported');
+      assert.strictEqual(region.failover, true);
+      assert(region.cooldownMs >= 3600000);
+      const bad = a.classifyFailure('groq', 400, '{"error":{"message":"messages: field required"}}');
+      assert.strictEqual(bad.reason, 'bad_request');
+      assert.strictEqual(bad.failover, false);
+      const param = a.classifyFailure('groq', 400, '{"error":{"message":"tools is not supported by this model"}}');
+      assert.strictEqual(param.reason, 'param_unsupported');
+      assert.strictEqual(param.failover, true);
+      assert.strictEqual(param.noTrip, true);
+    });
+    check('403 split: quota vs region vs permission', () => {
+      assert.strictEqual(a.classifyFailure('qianwen', 403, 'insufficient_quota').reason, 'quota_exhausted');
+      assert.strictEqual(a.classifyFailure('gemini', 403, 'User location is not supported').reason, 'region_unsupported');
+      const perm = a.classifyFailure('openrouter', 403, 'permission denied for this model');
+      assert.strictEqual(perm.reason, 'permission_denied');
+      assert.strictEqual(perm.permanent, true);
+      assert.strictEqual(perm.failover, true);
+    });
     check('HowToFix whitelist is free-list only', () => {
       const models = [...a.CHAINS.auto, ...a.CHAINS['auto-vision']]
         .filter(c => c.provider === 'howtofix').map(c => c.model).sort();
@@ -128,6 +150,43 @@ async function main() {
         assert.strictEqual(r.status, 200);
         assert.match(r.json.choices[0].message.content, /ok:gemini:gemini-3.5-flash-lite/);
       });
+    }
+
+    // 1a2. Gemini 400 region block (Altare SG node) -> next candidate,
+    // then circuit skips the region-blocked model on the next request
+    behavior['gemini:gemini-3.5-flash-lite'] = { status: 400, body: { error: { code: 400, message: 'User location is not supported for the API use.', status: 'FAILED_PRECONDITION' } } };
+    {
+      const r = await call({ model: 'auto', messages: msg });
+      check('400 region block auto-switches to next candidate', () => {
+        assert.strictEqual(r.status, 200);
+        assert.match(r.json.choices[0].message.content, /ok:groq:/);
+      });
+      const n = hits.gemini.filter(h => h.model === 'gemini-3.5-flash-lite').length;
+      const r2 = await call({ model: 'auto', messages: msg });
+      check('region-blocked model skipped during cooldown', () => {
+        assert.strictEqual(r2.status, 200);
+        assert.strictEqual(hits.gemini.filter(h => h.model === 'gemini-3.5-flash-lite').length, n);
+      });
+    }
+
+    // 1a3. model rejects a parameter (400 param_unsupported) -> next
+    // candidate, no circuit trip; true parameter 400 -> returned as-is
+    behavior['groq:openai/gpt-oss-120b'] = { status: 400, body: { error: { message: 'tools is not supported by this model' } } };
+    {
+      const r = await call({ model: 'auto', messages: msg, tools: [{ type: 'function', function: { name: 'f' } }] });
+      check('400 param-unsupported auto-switches', () => {
+        assert.strictEqual(r.status, 200);
+        assert.match(r.json.choices[0].message.content, /ok:gemini:gemini-3.5-flash/);
+      });
+      behavior['groq:openai/gpt-oss-120b'] = { status: 400, body: { error: { message: 'messages: field required' } } };
+      const flashBefore = hits.gemini.filter(h => h.model === 'gemini-3.5-flash').length;
+      const r2 = await call({ model: 'auto', messages: msg });
+      check('true parameter 400 returned as-is, no retry', () => {
+        assert.strictEqual(r2.status, 400);
+        assert.match(r2.text, /field required/);
+        assert.strictEqual(hits.gemini.filter(h => h.model === 'gemini-3.5-flash').length, flashBefore);
+      });
+      delete behavior['groq:openai/gpt-oss-120b'];
     }
 
     // 1b. groq 429 quota -> auto-switch to qianwen; 2. circuit skips groq next time
