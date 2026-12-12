@@ -163,11 +163,11 @@ const PROVIDERS = {
     // 2026-12-13 01:10 it is too expensive. Live-tested 2026-12-13
     // 01:09: deepseek-flash 200 (one transient read timeout on the
     // first try, then 200 in ~15s), deepseek-v4-pro 200. Balance
-    // bucket, after Runcomputer's free models, so the paid balance
-    // is only touched when the free candidates fail. Off-peak only
-    // (user rule 2026-12-13 01:20): peak Mon-Fri 01:00-04:00 and
-    // 06:00-10:00 UTC is double price; off-peak $0.15 in / $0.60 out
-    // per 1M tokens. Context window 1M tokens (official docs).
+    // bucket, LAST (priority 100): paid, so it is only touched when
+    // every free candidate fails (user rule 2026-12-13 01:22).
+    // Off-peak only (user rule 2026-12-13 01:20): peak Mon-Fri
+    // 01:00-04:00 and 06:00-10:00 UTC is double price; off-peak
+    // $0.15 in / $0.60 out per 1M tokens. Context 1M (official docs).
     base: process.env.PROVIDER_DEEPSEEK_BASE || 'https://api.deepseek.com/v1',
     key: process.env.PROVIDER_DEEPSEEK_KEY || '',
     optional: true,
@@ -232,7 +232,10 @@ const DEFAULT_CHAINS = {
     { provider: 'runcomputer', model: 'deepseek-v4.1-flash-1017', bucket: 'balance', priority: 90, supportsTools: true, supportsVision: false, contextWindow: 1048576 },
     { provider: 'runcomputer', model: 'subq-savant-1.4-free', bucket: 'balance', priority: 95, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
     // Off-peak only (see isDeepSeekOffPeak): peak is 2x the price.
-    { provider: 'deepseek', model: 'deepseek-flash', bucket: 'balance', priority: 96, supportsTools: true, supportsVision: false, contextWindow: 1048576, offPeakOnly: true },
+    // Paid, so last in the balance bucket: every free candidate
+    // (Runcomputer, Token Harbor, Baichuan gift balance) is tried
+    // first (user rule 2026-12-13 01:22).
+    { provider: 'deepseek', model: 'deepseek-flash', bucket: 'balance', priority: 100, supportsTools: true, supportsVision: false, contextWindow: 1048576, offPeakOnly: true },
     // Token Harbor :free backstop (see provider note: live 200 not yet observed).
     { provider: 'tokenharbor', model: 'deepseek-v4.1-flash:free', bucket: 'balance', priority: 97, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     { provider: 'tokenharbor', model: 'mimo-v2.6-flash:free', bucket: 'balance', priority: 98, supportsTools: false, supportsVision: false, contextWindow: 131072 },
