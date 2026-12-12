@@ -126,12 +126,14 @@ const PROVIDERS = {
     reset: null,
   },
   malibu: {
-    // Malibu: 1M free tokens/day on the Apple Silicon pool (llama-3.2-3b
-    // verified 200 on 2026-12-12 09:13). Key via PROVIDER_MALIBU_KEY.
-    // NOTE 2026-12-12 23:56: the pool was not advertising any model
-    // (chat returned 404 model_not_found for llama-3.2-3b and
-    // inkling-2-mini; auth itself passed). The chain failover + circuit
-    // breaker skip it while down and pick it up when the pool is back.
+    // Malibu: 1M free tokens/day on the Apple Silicon pool. Key via
+    // PROVIDER_MALIBU_KEY. Console check 2026-12-13 00:04: quota
+    // 999,827/1M left, 4 active keys, account fine; live free models
+    // were llama-3.2-3b-instruct and glm-5.3-flash-uncensored (8/15
+    // free slots, pool fluctuates minute to minute). The model id is
+    // llama-3.2-3b-instruct, NOT llama-3.2-3b (that id 404s). API calls
+    // from the VM timed out repeatedly that night; chain failover +
+    // circuit breaker skip it while unreachable.
     base: process.env.PROVIDER_MALIBU_BASE || 'https://api.malibu.tech/v1',
     key: process.env.PROVIDER_MALIBU_KEY || '',
     optional: true,
@@ -158,7 +160,8 @@ const DEFAULT_CHAINS = {
     { provider: 'openrouter', model: 'openrouter/free', bucket: 'daily', priority: 40, supportsTools: false, supportsVision: false, contextWindow: 262144 },
     { provider: 'howtofix', model: 'qwen3.7-max', bucket: 'daily', priority: 45, supportsTools: true, supportsVision: false, contextWindow: 262144 },
     { provider: 'openrouter', model: 'meta/muse-ember-1.1:free', bucket: 'daily', priority: 50, supportsTools: false, supportsVision: true, contextWindow: 1048576 },
-    { provider: 'malibu', model: 'llama-3.2-3b', bucket: 'daily', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 131072 },
+    { provider: 'malibu', model: 'llama-3.2-3b-instruct', bucket: 'daily', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 131072 },
+    { provider: 'malibu', model: 'glm-5.3-flash-uncensored', bucket: 'daily', priority: 62, supportsTools: true, supportsVision: false, contextWindow: 131072 },
     // TeleAI one-time package expiring 2027-01-05 — earliest onetime
     // expiry, so the bucket sort burns it before Qianwen (2027-01-07).
     // 1M context, ~967M tokens left. Pure text only, no tools yet.

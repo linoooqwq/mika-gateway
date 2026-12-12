@@ -192,7 +192,7 @@ async function main() {
     }
 
     // 1b. groq 429 quota -> auto-switch to qianwen; 2. circuit skips groq next time
-    for (const [p, m] of [['gemini','gemini-3.5-flash-lite'],['groq','openai/gpt-oss-120b'],['gemini','gemini-3.5-flash'],['howtofix','deepseek-v4.1-flash-1017'],['cloudflare','@cf/qwen/qwen2.5-coder-32b-instruct'],['openrouter','openrouter/free'],['howtofix','qwen3.7-max'],['openrouter','meta/muse-ember-1.1:free'],['malibu','llama-3.2-3b']])
+    for (const [p, m] of [['gemini','gemini-3.5-flash-lite'],['groq','openai/gpt-oss-120b'],['gemini','gemini-3.5-flash'],['howtofix','deepseek-v4.1-flash-1017'],['cloudflare','@cf/qwen/qwen2.5-coder-32b-instruct'],['openrouter','openrouter/free'],['howtofix','qwen3.7-max'],['openrouter','meta/muse-ember-1.1:free'],['malibu','llama-3.2-3b-instruct'],['malibu','glm-5.3-flash-uncensored']])
       behavior[`${p}:${m}`] = { status: 429, body: { error: { message: 'quota exceeded' } } };
     {
       const before = hits.groq.length;
@@ -247,7 +247,8 @@ async function main() {
         behavior[`tokenhub:${m}`] = { status: 402, body: { error: { message: 'insufficient balance' } } };
       for (const m of ['deepseek/deepseek-v4:free', 'moonshotai/kimi-k4:free', 'zhipu/glm-5.3:free'])
         behavior[`grexlabs:${m}`] = { status: 429, body: { error: { message: 'quota exceeded' } } };
-      behavior['malibu:llama-3.2-3b'] = { status: 429, body: { error: { message: 'quota exceeded' } } };
+      behavior['malibu:llama-3.2-3b-instruct'] = { status: 429, body: { error: { message: 'quota exceeded' } } };
+      behavior['malibu:glm-5.3-flash-uncensored'] = { status: 429, body: { error: { message: 'quota exceeded' } } };
       const r = await call({ model: 'auto', messages: msg, tools: [{ type: 'function', function: { name: 'f' } }] });
       check('all-fail returns 502 with tried[] and baichuan filtered for tools', () => {
         assert.strictEqual(r.status, 502);
