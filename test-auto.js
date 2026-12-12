@@ -319,7 +319,7 @@ async function main() {
   // 7. no Groq key -> skipped silently, auto still works via qianwen
   {
     try { fs.unlinkSync(path.join(__dirname, 'circuit-state.json')); } catch {}
-    const env2 = { ...env, PROVIDER_GROQ_KEY: '', PROVIDER_GEMINI_KEY: '', PROVIDER_CLOUDFLARE_KEY: '', PROVIDER_OPENROUTER_KEY: '', PROVIDER_HOWTOFIX_KEY: '', PROVIDER_BAICHUAN_KEY: '', PORT: String(gwPort + 1) };
+    const env2 = { ...env, PROVIDER_GROQ_KEY: '', PROVIDER_GEMINI_KEY: '', PROVIDER_CLOUDFLARE_KEY: '', PROVIDER_OPENROUTER_KEY: '', PROVIDER_HOWTOFIX_KEY: '', PROVIDER_BAICHUAN_KEY: '', PROVIDER_BAILIAN_KEY: '', PROVIDER_MALIBU_KEY: '', PORT: String(gwPort + 1) };
     const gw2 = spawn('node', ['index.js'], { cwd: __dirname, env: env2 });
     try {
       const base2 = `http://127.0.0.1:${gwPort + 1}`;
