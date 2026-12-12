@@ -31,7 +31,18 @@ quota first, then one-time quota by earliest expiry, balance-type last.
 Phase 1 providers: Groq (`PROVIDER_GROQ_KEY`, skipped when unset), Qianwen
 (existing `UPSTREAM_*`), TokenHub (existing `UPSTREAM2_*`); Baichuan is
 wired as pure-text last resort (`PROVIDER_BAICHUAN_KEY`, filtered out of
-tool requests). Chain config is built into `auto.js` (git-versioned; console
+tool requests).
+Phase 2 adds daily-reset providers (all optional, skipped when unset):
+Gemini (`PROVIDER_GEMINI_KEY`, flash/flash-lite, vision lead, resets
+Beijing 16:00), HowToFix (`PROVIDER_HOWTOFIX_KEY`, free-list models only —
+deepseek-v4.1-flash-1017 / glm-5.3-flash vision / qwen3.7-max, pool resets
+Beijing 01:00; paid Standard balance never enters the chain), Cloudflare
+Workers AI (`PROVIDER_CLOUDFLARE_KEY` + `PROVIDER_CLOUDFLARE_ACCOUNT_ID`),
+OpenRouter (`PROVIDER_OPENROUTER_KEY`, free models incl. Nemotron VL).
+Vision chain: Gemini -> HowToFix glm-5.3-flash -> OpenRouter Nemotron VL ->
+Cloudflare llama-vision (unverified backstop) -> Qianwen snapshots ->
+TokenHub hunyuan. Gateway self rate limit: token bucket on /v1,
+`GATEWAY_RATE_LIMIT_PER_MIN` (default 60, 0 disables), /health exempt. Chain config is built into `auto.js` (git-versioned; console
 edits would be overwritten by git pull), overridable via `AUTO_CHAINS_JSON`.
 All-candidates-failed returns 502 with a `tried[]` diagnosis. Circuit state
 persists to `circuit-state.json` (untracked). `GET /health?detail=1`
@@ -79,7 +90,11 @@ curl -s -X POST https://mika.go.altare.global/tools/run \
 
 Config lives in .env on the server (never in git):
 GATEWAY_KEY, UPSTREAM_BASE, UPSTREAM_KEY, UPSTREAM_MODEL_MAP,
-UPSTREAM2_BASE, UPSTREAM2_KEY, UPSTREAM2_MODEL_MAP.
+UPSTREAM2_BASE, UPSTREAM2_KEY, UPSTREAM2_MODEL_MAP,
+PROVIDER_GROQ_KEY, PROVIDER_GEMINI_KEY, PROVIDER_CLOUDFLARE_KEY,
+PROVIDER_CLOUDFLARE_ACCOUNT_ID, PROVIDER_OPENROUTER_KEY,
+PROVIDER_HOWTOFIX_KEY, PROVIDER_BAICHUAN_KEY (all optional),
+GATEWAY_RATE_LIMIT_PER_MIN (optional).
 
 ## Remote relay (Link -> Mika)
 Reimplementation of Mika's companions/relay protocol (mika-relay.v2).

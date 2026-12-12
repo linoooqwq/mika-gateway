@@ -7,7 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-const hits = { qianwen: [], tokenhub: [], groq: [], baichuan: [] };
+const hits = { qianwen: [], tokenhub: [], groq: [], baichuan: [], gemini: [], cloudflare: [], openrouter: [], howtofix: [] };
 let behavior = {}; // "provider:model" -> {status, body, stream}
 function mock(name) {
   return http.createServer((req, res) => {
@@ -52,6 +52,11 @@ async function main() {
     UPSTREAM2_BASE: `http://127.0.0.1:${ports.tokenhub}/v1`, UPSTREAM2_KEY: 'k2',
     PROVIDER_GROQ_BASE: `http://127.0.0.1:${ports.groq}/openai/v1`, PROVIDER_GROQ_KEY: 'k3',
     PROVIDER_BAICHUAN_BASE: `http://127.0.0.1:${ports.baichuan}/v1`, PROVIDER_BAICHUAN_KEY: 'k4',
+    PROVIDER_GEMINI_BASE: `http://127.0.0.1:${ports.gemini}/v1beta/openai`, PROVIDER_GEMINI_KEY: 'k5',
+    PROVIDER_CLOUDFLARE_BASE: `http://127.0.0.1:${ports.cloudflare}/ai/v1`, PROVIDER_CLOUDFLARE_KEY: 'k6', PROVIDER_CLOUDFLARE_ACCOUNT_ID: 'acct-test',
+    PROVIDER_OPENROUTER_BASE: `http://127.0.0.1:${ports.openrouter}/api/v1`, PROVIDER_OPENROUTER_KEY: 'k7',
+    PROVIDER_HOWTOFIX_BASE: `http://127.0.0.1:${ports.howtofix}/v1`, PROVIDER_HOWTOFIX_KEY: 'k8',
+    GATEWAY_RATE_LIMIT_PER_MIN: '10000',
   };
   // PORT=0 not parsed for actual port; pick a fixed free-ish port instead
   const gwPort = 18787;
@@ -75,6 +80,31 @@ async function main() {
   let passed = 0;
   const check = (name, fn) => { fn(); passed++; console.log('PASS', name); };
 
+  // Phase-2 unit checks: per-provider reset clocks + vision chain breadth
+  {
+    const a = require('./auto');
+    check('HowToFix reset = next Beijing 01:00', () => {
+      assert.strictEqual(new Date(a.nextResetMs('howtofix', Date.parse('2026-12-12T00:30:00+08:00'))).toISOString(), '2026-12-11T17:00:00.000Z');
+      assert.strictEqual(new Date(a.nextResetMs('howtofix', Date.parse('2026-12-12T02:00:00+08:00'))).toISOString(), '2026-12-12T17:00:00.000Z');
+    });
+    check('Gemini reset = Beijing 16:00 (Pacific midnight)', () => {
+      assert.strictEqual(new Date(a.nextResetMs('gemini', Date.parse('2026-12-12T15:00:00+08:00'))).toISOString(), '2026-12-12T08:00:00.000Z');
+      assert.strictEqual(new Date(a.nextResetMs('gemini', Date.parse('2026-12-12T17:00:00+08:00'))).toISOString(), '2026-12-13T08:00:00.000Z');
+    });
+    check('vision chain has 5+ candidates across daily+onetime', () => {
+      const v = a.CHAINS['auto-vision'];
+      assert(v.length >= 5);
+      for (const p of ['gemini', 'howtofix', 'openrouter', 'qianwen', 'tokenhub'])
+        assert(v.some(c => c.provider === p), p);
+      assert(v.filter(c => c.bucket === 'daily').length >= 4);
+    });
+    check('HowToFix whitelist is free-list only', () => {
+      const models = [...a.CHAINS.auto, ...a.CHAINS['auto-vision']]
+        .filter(c => c.provider === 'howtofix').map(c => c.model).sort();
+      assert.deepStrictEqual(models, ['deepseek-v4.1-flash-1017', 'glm-5.3-flash', 'qwen3.7-max']);
+    });
+  }
+
   try {
     for (let i = 0; i < 50; i++) {
       try { const r = await fetch(base + '/health'); if (r.ok) break; } catch {}
@@ -91,17 +121,18 @@ async function main() {
       });
     }
 
-    // 1a. auto first candidate (groq, daily bucket) succeeds directly
+    // 1a. auto first candidate (gemini lite, daily bucket) succeeds directly
     {
       const r = await call({ model: 'auto', messages: msg });
-      check('auto first-choice success (daily bucket first)', () => {
+      check('auto first-choice success (daily bucket first, gemini)', () => {
         assert.strictEqual(r.status, 200);
-        assert.match(r.json.choices[0].message.content, /ok:groq:openai\/gpt-oss-120b/);
+        assert.match(r.json.choices[0].message.content, /ok:gemini:gemini-3.5-flash-lite/);
       });
     }
 
     // 1b. groq 429 quota -> auto-switch to qianwen; 2. circuit skips groq next time
-    behavior['groq:openai/gpt-oss-120b'] = { status: 429, body: { error: { message: 'quota exceeded' } } };
+    for (const [p, m] of [['gemini','gemini-3.5-flash-lite'],['groq','openai/gpt-oss-120b'],['gemini','gemini-3.5-flash'],['howtofix','deepseek-v4.1-flash-1017'],['cloudflare','@cf/qwen/qwen2.5-coder-32b-instruct'],['openrouter','openrouter/free'],['howtofix','qwen3.7-max'],['openrouter','meta/muse-ember-1.1:free']])
+      behavior[`${p}:${m}`] = { status: 429, body: { error: { message: 'quota exceeded' } } };
     {
       const before = hits.groq.length;
       const r = await call({ model: 'auto', messages: msg });
@@ -139,7 +170,7 @@ async function main() {
       ] }] });
       check('image request routes to vision chain', () => {
         assert.strictEqual(r.status, 200);
-        assert.match(r.json.choices[0].message.content, /qwen3-vl-plus-2025-12-19/);
+        assert.match(r.json.choices[0].message.content, /ok:howtofix:glm-5.3-flash/);
       });
     }
 
@@ -212,7 +243,7 @@ async function main() {
       check('health detail auth-gated', () => {
         assert(!('circuits' in pub));
         assert.strictEqual(denied.status, 401);
-        assert(detail.circuits && detail.providers.groq.configured === true);
+        assert(detail.circuits && detail.providers.groq.configured === true && detail.providers.gemini.configured === true && detail.providers.cloudflare.configured === true && detail.providers.openrouter.configured === true && detail.providers.howtofix.configured === true);
       });
     }
   } finally {
@@ -222,7 +253,7 @@ async function main() {
   // 7. no Groq key -> skipped silently, auto still works via qianwen
   {
     try { fs.unlinkSync(path.join(__dirname, 'circuit-state.json')); } catch {}
-    const env2 = { ...env, PROVIDER_GROQ_KEY: '', PORT: String(gwPort + 1) };
+    const env2 = { ...env, PROVIDER_GROQ_KEY: '', PROVIDER_GEMINI_KEY: '', PROVIDER_CLOUDFLARE_KEY: '', PROVIDER_OPENROUTER_KEY: '', PROVIDER_HOWTOFIX_KEY: '', PROVIDER_BAICHUAN_KEY: '', PORT: String(gwPort + 1) };
     const gw2 = spawn('node', ['index.js'], { cwd: __dirname, env: env2 });
     try {
       const base2 = `http://127.0.0.1:${gwPort + 1}`;
@@ -238,12 +269,41 @@ async function main() {
         body: JSON.stringify({ model: 'auto', messages: msg }),
       });
       const d = await r.json();
-      check('missing Groq key skipped without error', () => {
+      check('missing phase-2 keys skipped without error', () => {
         assert.strictEqual(r.status, 200);
         assert.match(d.choices[0].message.content, /ok:qianwen:/);
         assert.strictEqual(hits.groq.length, groqBefore);
       });
     } finally { gw2.kill(); }
+  }
+
+  // Gateway self rate limit: 3/min, health exempt, 4th /v1 call 429 no upstream
+  {
+    try { fs.unlinkSync(path.join(__dirname, 'circuit-state.json')); } catch {}
+    const env3 = { ...env, GATEWAY_RATE_LIMIT_PER_MIN: '3', PORT: String(gwPort + 2) };
+    const gw3 = spawn('node', ['index.js'], { cwd: __dirname, env: env3 });
+    try {
+      const base3 = `http://127.0.0.1:${gwPort + 2}`;
+      for (let i = 0; i < 50; i++) {
+        try { const r = await fetch(base3 + '/health'); if (r.ok) break; } catch {}
+        await new Promise(r => setTimeout(r, 100));
+      }
+      behavior = {};
+      const statuses = [];
+      for (let i = 0; i < 4; i++) {
+        const r = await fetch(base3 + '/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-gw-key' },
+          body: JSON.stringify({ model: 'auto', messages: msg }),
+        });
+        statuses.push(r.status); await r.text();
+      }
+      const health = await fetch(base3 + '/health');
+      check('rate limit 429 after budget, health exempt', () => {
+        assert.deepStrictEqual(statuses, [200, 200, 200, 429]);
+        assert.strictEqual(health.status, 200);
+      });
+    } finally { gw3.kill(); }
   }
 
   console.log(`\nALL ${passed} CHECKS PASSED`);

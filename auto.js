@@ -34,6 +34,35 @@ const PROVIDERS = {
     optional: true,
     reset: { utcHour: 0 }, // Groq daily limits reset at UTC midnight
   },
+  gemini: {
+    base: process.env.PROVIDER_GEMINI_BASE || 'https://generativelanguage.googleapis.com/v1beta/openai',
+    key: process.env.PROVIDER_GEMINI_KEY || '',
+    optional: true,
+    // Free-tier daily quota resets at Pacific midnight ~= Beijing 16:00.
+    reset: { tzOffsetMinutes: -480, hour: 0 },
+  },
+  cloudflare: {
+    base: process.env.PROVIDER_CLOUDFLARE_BASE ||
+      (process.env.PROVIDER_CLOUDFLARE_ACCOUNT_ID
+        ? `https://api.cloudflare.com/client/v4/accounts/${process.env.PROVIDER_CLOUDFLARE_ACCOUNT_ID}/ai/v1` : ''),
+    key: process.env.PROVIDER_CLOUDFLARE_KEY || '',
+    optional: true,
+    reset: { utcHour: 0 },
+  },
+  openrouter: {
+    base: process.env.PROVIDER_OPENROUTER_BASE || 'https://openrouter.ai/api/v1',
+    key: process.env.PROVIDER_OPENROUTER_KEY || '',
+    optional: true,
+    reset: { utcHour: 0 },
+  },
+  howtofix: {
+    base: process.env.PROVIDER_HOWTOFIX_BASE || 'https://api.howtofix.id/v1',
+    key: process.env.PROVIDER_HOWTOFIX_KEY || '',
+    optional: true,
+    // Free shared pool resets 01:00 Beijing. Whitelist below contains ONLY
+    // free-list models: the same key also holds paid Standard balance.
+    reset: { tzOffsetMinutes: 480, hour: 1 },
+  },
   baichuan: {
     // Not wired in phase 1 (no key yet); present so the supportsTools:false
     // filtering path is real. Tool-call JSON from Baichuan is often broken,
@@ -52,6 +81,13 @@ const PROVIDERS = {
 const DEFAULT_CHAINS = {
   auto: [
     { provider: 'groq', model: 'openai/gpt-oss-120b', bucket: 'daily', priority: 10, supportsTools: true, supportsVision: false, contextWindow: 131072 },
+    { provider: 'gemini', model: 'gemini-3.5-flash-lite', bucket: 'daily', priority: 5, supportsTools: true, supportsVision: true, contextWindow: 1048576 },
+    { provider: 'gemini', model: 'gemini-3.5-flash', bucket: 'daily', priority: 15, supportsTools: true, supportsVision: true, contextWindow: 1048576 },
+    { provider: 'howtofix', model: 'deepseek-v4.1-flash-1017', bucket: 'daily', priority: 20, supportsTools: true, supportsVision: false, contextWindow: 1048576 },
+    { provider: 'cloudflare', model: '@cf/qwen/qwen2.5-coder-32b-instruct', bucket: 'daily', priority: 30, supportsTools: false, supportsVision: false, contextWindow: 32768 },
+    { provider: 'openrouter', model: 'openrouter/free', bucket: 'daily', priority: 40, supportsTools: false, supportsVision: false, contextWindow: 262144 },
+    { provider: 'howtofix', model: 'qwen3.7-max', bucket: 'daily', priority: 45, supportsTools: true, supportsVision: false, contextWindow: 262144 },
+    { provider: 'openrouter', model: 'meta/muse-ember-1.1:free', bucket: 'daily', priority: 50, supportsTools: false, supportsVision: true, contextWindow: 1048576 },
     // Qianwen one-time quota, mostly expiring 2027-01-07; fast first,
     // slow flagships as backstops (same lesson as the Mika chain).
     { provider: 'qianwen', model: 'qwen3-coder-flash-2025-07-28', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-01-07' },
@@ -72,6 +108,12 @@ const DEFAULT_CHAINS = {
     { provider: 'baichuan', model: 'Baichuan4-Turbo', bucket: 'balance', priority: 99, supportsTools: false, supportsVision: false, contextWindow: 131072 },
   ],
   'auto-vision': [
+    { provider: 'gemini', model: 'gemini-3.5-flash', bucket: 'daily', priority: 5, supportsTools: true, supportsVision: true, contextWindow: 1048576 },
+    { provider: 'gemini', model: 'gemini-3.5-flash-lite', bucket: 'daily', priority: 8, supportsTools: true, supportsVision: true, contextWindow: 1048576 },
+    { provider: 'howtofix', model: 'glm-5.3-flash', bucket: 'daily', priority: 10, supportsTools: true, supportsVision: true, contextWindow: 202752 },
+    { provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free', bucket: 'daily', priority: 20, supportsTools: false, supportsVision: true, contextWindow: 131072 },
+    // Unverified in-app; daily bucket but last among daily as backstop.
+    { provider: 'cloudflare', model: '@cf/meta/llama-3.2-11b-vision-instruct', bucket: 'daily', priority: 30, supportsTools: false, supportsVision: true, contextWindow: 131072 },
     { provider: 'qianwen', model: 'qwen3-vl-plus-2025-12-19', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
     { provider: 'qianwen', model: 'qwen3-vl-flash', bucket: 'onetime', priority: 20, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
     { provider: 'tokenhub', model: 'hunyuan-turbos-vision-video-20250728', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-12-08' },
@@ -256,9 +298,27 @@ function circuitSnapshot() {
   return out;
 }
 
+
+// ---- gateway self rate limit (audit leftover) ----
+// Token bucket over /v1 requests so a leaked gateway password cannot burn
+// every free quota at line rate. GATEWAY_RATE_LIMIT_PER_MIN overrides
+// (default 60, 0 disables). /health is exempt (handled in index.js).
+const RATE_LIMIT_PER_MIN = process.env.GATEWAY_RATE_LIMIT_PER_MIN === undefined
+  ? 60 : Number(process.env.GATEWAY_RATE_LIMIT_PER_MIN);
+let rateTokens = RATE_LIMIT_PER_MIN;
+let rateLastRefill = Date.now();
+function checkRateLimit(now = Date.now()) {
+  if (!RATE_LIMIT_PER_MIN || RATE_LIMIT_PER_MIN <= 0) return { ok: true };
+  rateTokens = Math.min(RATE_LIMIT_PER_MIN,
+    rateTokens + (now - rateLastRefill) * RATE_LIMIT_PER_MIN / 60000);
+  rateLastRefill = now;
+  if (rateTokens >= 1) { rateTokens -= 1; return { ok: true }; }
+  return { ok: false, retryAfterSec: Math.ceil((1 - rateTokens) * 60000 / RATE_LIMIT_PER_MIN / 1000) };
+}
+
 module.exports = {
   PROVIDERS, CHAINS, sortCandidates, providerConfigured,
   circuitOpen, tripCircuit, clearCircuit, circuitSnapshot,
   classifyFailure, classifyNetworkError, nextResetMs,
-  hasImage, autoAttempts,
+  hasImage, autoAttempts, checkRateLimit, RATE_LIMIT_PER_MIN,
 };

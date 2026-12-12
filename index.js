@@ -320,6 +320,12 @@ async function handleRequest(req, res) {
     return sendJson(res, 404, { error: { message: 'not found' } });
   }
   if (!authorized(req)) return sendJson(res, 401, { error: { message: 'unauthorized' } });
+  // Gateway self rate limit: /v1 only, /health above is exempt.
+  const rl = auto.checkRateLimit();
+  if (!rl.ok) {
+    res.setHeader('Retry-After', String(rl.retryAfterSec || 1));
+    return sendJson(res, 429, { error: { message: 'gateway rate limit exceeded', retryAfterSec: rl.retryAfterSec } });
+  }
   if (UPSTREAMS.length === 0) return sendJson(res, 503, { error: { message: 'upstream not configured' } });
   if (req.method === 'GET' && url.pathname === '/v1/models') return handleModels(req, res);
 
