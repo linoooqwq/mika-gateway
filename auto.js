@@ -113,6 +113,18 @@ const PROVIDERS = {
     optional: true,
     reset: null, // one-time quota, no daily reset
   },
+  grexlabs: {
+    // GrexLabs: no key / no registration, :free models reply with a
+    // placeholder key. Verified 2026-12-12: /v1/models lists 21 free
+    // models, deepseek-v4:free chat 200. Limits unpublished, so it sits
+    // in the nokey bucket (last) as a backstop. Tool support untested,
+    // so supportsTools is false until verified.
+    base: process.env.PROVIDER_GREXLABS_BASE || 'https://www.grexlabs.in/api/v1',
+    key: '',
+    noKey: true,
+    optional: true,
+    reset: null,
+  },
 };
 
 // Candidate fields: provider, model (whitelist: free models only),
@@ -168,6 +180,10 @@ const DEFAULT_CHAINS = {
     // Runcomputer $0 models, chain tail: free pool may be slow/congested.
     { provider: 'runcomputer', model: 'deepseek-v4.1-flash-1017', bucket: 'balance', priority: 90, supportsTools: true, supportsVision: false, contextWindow: 1048576 },
     { provider: 'runcomputer', model: 'subq-savant-1.4-free', bucket: 'balance', priority: 95, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
+    // GrexLabs no-key backstop (nokey bucket, last): verified 200 live.
+    { provider: 'grexlabs', model: 'deepseek/deepseek-v4:free', bucket: 'nokey', priority: 10, supportsTools: false, supportsVision: false, contextWindow: 131072 },
+    { provider: 'grexlabs', model: 'moonshotai/kimi-k4:free', bucket: 'nokey', priority: 20, supportsTools: false, supportsVision: true, contextWindow: 131072 },
+    { provider: 'grexlabs', model: 'zhipu/glm-5.3:free', bucket: 'nokey', priority: 30, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     // Balance-type, pure-text only, last resort. Skipped until a key is set.
     { provider: 'baichuan', model: 'Baichuan4-Turbo', bucket: 'balance', priority: 99, supportsTools: false, supportsVision: false, contextWindow: 131072 },
   ],
@@ -183,6 +199,9 @@ const DEFAULT_CHAINS = {
     { provider: 'bailian', model: 'qwen-vl-ocr-2025-11-20', bucket: 'onetime', priority: 30, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
     { provider: 'bailian', model: 'qwen-vl-ocr', bucket: 'onetime', priority: 40, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
     { provider: 'tokenhub', model: 'hunyuan-turbos-vision-video-20250728', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-12-08' },
+    // GrexLabs no-key vision backstop (vision untested live; failover covers).
+    { provider: 'grexlabs', model: 'meta/llama-4-maverick:free', bucket: 'nokey', priority: 10, supportsTools: false, supportsVision: true, contextWindow: 131072 },
+    { provider: 'grexlabs', model: 'nvidia/nemotron-3.5-super-vl:free', bucket: 'nokey', priority: 20, supportsTools: false, supportsVision: true, contextWindow: 131072 },
   ],
 };
 

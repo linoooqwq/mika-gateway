@@ -7,7 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-const hits = { qianwen: [], tokenhub: [], groq: [], baichuan: [], bailian: [], gemini: [], cloudflare: [], openrouter: [], howtofix: [] };
+const hits = { qianwen: [], tokenhub: [], groq: [], baichuan: [], bailian: [], grexlabs: [], gemini: [], cloudflare: [], openrouter: [], howtofix: [] };
 let behavior = {}; // "provider:model" -> {status, body, stream}
 function mock(name) {
   return http.createServer((req, res) => {
@@ -244,6 +244,8 @@ async function main() {
         behavior[`bailian:${m}`] = { status: 403, body: { error: { message: 'insufficient_quota' } } };
       for (const m of ['minimax-m3.1-flash', 'mimo-v2.6-flash', 'hy4', 'step-5', 'minimax-m4', 'glm-5.3'])
         behavior[`tokenhub:${m}`] = { status: 402, body: { error: { message: 'insufficient balance' } } };
+      for (const m of ['deepseek/deepseek-v4:free', 'moonshotai/kimi-k4:free', 'zhipu/glm-5.3:free'])
+        behavior[`grexlabs:${m}`] = { status: 429, body: { error: { message: 'quota exceeded' } } };
       const r = await call({ model: 'auto', messages: msg, tools: [{ type: 'function', function: { name: 'f' } }] });
       check('all-fail returns 502 with tried[] and baichuan filtered for tools', () => {
         assert.strictEqual(r.status, 502);
