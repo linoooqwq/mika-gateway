@@ -60,6 +60,9 @@ async function main() {
     PROVIDER_CLOUDFLARE_BASE: `http://127.0.0.1:${ports.cloudflare}/ai/v1`, PROVIDER_CLOUDFLARE_KEY: 'k6', PROVIDER_CLOUDFLARE_ACCOUNT_ID: 'acct-test',
     PROVIDER_OPENROUTER_BASE: `http://127.0.0.1:${ports.openrouter}/api/v1`, PROVIDER_OPENROUTER_KEY: 'k7',
     PROVIDER_HOWTOFIX_BASE: `http://127.0.0.1:${ports.howtofix}/v1`, PROVIDER_HOWTOFIX_KEY: 'k8',
+    // GrexLabs is noKey, so without this the gateway calls the real API
+    // (it actually answered 200 live on 2026-12-13) and tests go flaky.
+    PROVIDER_GREXLABS_BASE: `http://127.0.0.1:${ports.grexlabs}/v1`,
     GATEWAY_RATE_LIMIT_PER_MIN: '10000',
   };
   // PORT=0 not parsed for actual port; pick a fixed free-ish port instead
@@ -247,8 +250,9 @@ async function main() {
       });
     }
 
-    // 3b. tool request filters supportsTools:false (baichuan never hit with tools,
-    // even when everything before it fails)
+    // 3b. tool request filters supportsTools:false (cloudflare/openrouter/
+    // tokenharbor/grexlabs never hit with tools; baichuan was removed
+    // from the chain 2026-12-13 and must never be hit at all)
     {
       behavior = { ...behavior };
       for (const m of ['qwen3-vl-flash', 'kimi-k2.7-code', 'deepseek-v4-pro-0813', 'qwen3.7-plus', 'glm-5.3'])
@@ -265,18 +269,19 @@ async function main() {
         behavior[`tokenharbor:${m}`] = { status: 429, body: { error: { message: 'quota exceeded' } } };
       behavior['deepseek:deepseek-flash'] = { status: 502, body: { error: { message: 'upstream down' } } };
       const r = await call({ model: 'auto', messages: msg, tools: [{ type: 'function', function: { name: 'f' } }] });
-      check('all-fail returns 502 with tried[] and baichuan filtered for tools', () => {
+      check('all-fail returns 502 with tried[] and no-tools candidates filtered for tools', () => {
         assert.strictEqual(r.status, 502);
         assert(Array.isArray(r.json.error.tried) && r.json.error.tried.length >= 5);
-        assert(!r.json.error.tried.some(t => t.provider === 'baichuan'));
+        assert(!r.json.error.tried.some(t => ['cloudflare', 'openrouter', 'tokenharbor', 'grexlabs', 'baichuan'].includes(t.provider)));
         assert.strictEqual(hits.baichuan.length, 0);
         assert(r.json.error.tried.every(t => t.provider && t.model && t.reason));
       });
-      // without tools, baichuan (balance bucket, last) is reached and succeeds
+      // without tools, every configured candidate fails -> 502 (baichuan
+      // is gone, so there is no last-resort fallback left)
       const r2 = await call({ model: 'auto', messages: msg });
-      check('no-tools request reaches baichuan last resort', () => {
-        assert.strictEqual(r2.status, 200);
-        assert.match(r2.json.choices[0].message.content, /ok:baichuan:/);
+      check('no-tools all-fail returns 502, baichuan never hit', () => {
+        assert.strictEqual(r2.status, 502);
+        assert.strictEqual(hits.baichuan.length, 0);
       });
     }
 

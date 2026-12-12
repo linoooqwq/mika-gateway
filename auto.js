@@ -92,17 +92,6 @@ const PROVIDERS = {
     optional: true,
     reset: null, // one-time package, no daily reset
   },
-  baichuan: {
-    // User 2026-12-12: 百川就算了，不接。Provider entry kept only so the
-    // supportsTools:false filtering path stays real in tests; the chain
-    // entry below is the last-resort fallback and never fires without a key.
-    // Tool-call JSON from Baichuan is often broken, so it must never
-    // receive tool requests.
-    base: process.env.PROVIDER_BAICHUAN_BASE || 'https://api.baichuan-ai.com/v1',
-    key: process.env.PROVIDER_BAICHUAN_KEY || '',
-    optional: true,
-    reset: null,
-  },
   bailian: {
     // Alibaba Bailian (DashScope compatible mode): same model families as
     // Qianwen but a separate quota pool. 2026-12-12 console check: 234
@@ -233,8 +222,9 @@ const DEFAULT_CHAINS = {
     { provider: 'runcomputer', model: 'subq-savant-1.4-free', bucket: 'balance', priority: 95, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
     // Off-peak only (see isDeepSeekOffPeak): peak is 2x the price.
     // Paid, so last in the balance bucket: every free candidate
-    // (Runcomputer, Token Harbor, Baichuan gift balance) is tried
-    // first (user rule 2026-12-13 01:22).
+    // (Runcomputer, Token Harbor) is tried first
+    // (user rule 2026-12-13 01:22). Baichuan was removed from the
+    // chain 2026-12-13 (user: bad model, no tool calls, chat only).
     { provider: 'deepseek', model: 'deepseek-flash', bucket: 'balance', priority: 100, supportsTools: true, supportsVision: false, contextWindow: 1048576, offPeakOnly: true },
     // Token Harbor :free backstop (see provider note: live 200 not yet observed).
     { provider: 'tokenharbor', model: 'deepseek-v4.1-flash:free', bucket: 'balance', priority: 97, supportsTools: false, supportsVision: false, contextWindow: 131072 },
@@ -243,8 +233,6 @@ const DEFAULT_CHAINS = {
     { provider: 'grexlabs', model: 'deepseek/deepseek-v4:free', bucket: 'nokey', priority: 10, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     { provider: 'grexlabs', model: 'moonshotai/kimi-k4:free', bucket: 'nokey', priority: 20, supportsTools: false, supportsVision: true, contextWindow: 131072 },
     { provider: 'grexlabs', model: 'zhipu/glm-5.3:free', bucket: 'nokey', priority: 30, supportsTools: false, supportsVision: false, contextWindow: 131072 },
-    // Balance-type, pure-text only, last resort. Skipped until a key is set.
-    { provider: 'baichuan', model: 'Baichuan4-Turbo', bucket: 'balance', priority: 99, supportsTools: false, supportsVision: false, contextWindow: 131072 },
   ],
   'auto-vision': [
     { provider: 'gemini', model: 'gemini-3.5-flash', bucket: 'daily', priority: 5, supportsTools: true, supportsVision: true, contextWindow: 1048576 },
