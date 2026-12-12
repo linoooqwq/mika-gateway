@@ -82,6 +82,16 @@ const PROVIDERS = {
     optional: true,
     reset: { tzOffsetMinutes: 480, hour: 0 },
   },
+  teleai: {
+    // Tianyi TeleAI Xing4.1-Preview: purchased package 967.5/1000M tokens
+    // remaining (2026-12-12 console check), expiring 2027-01-05. Pure text
+    // verified in nx2androidX; tool calling untested, so supportsTools is
+    // false until a tool call is verified against it.
+    base: process.env.PROVIDER_TELEAI_BASE || 'https://api-maas.teleai.com.cn/v1',
+    key: process.env.PROVIDER_TELEAI_KEY || '',
+    optional: true,
+    reset: null, // one-time package, no daily reset
+  },
   baichuan: {
     // Not wired in phase 1 (no key yet); present so the supportsTools:false
     // filtering path is real. Tool-call JSON from Baichuan is often broken,
@@ -112,6 +122,10 @@ const DEFAULT_CHAINS = {
     { provider: 'openrouter', model: 'openrouter/free', bucket: 'daily', priority: 40, supportsTools: false, supportsVision: false, contextWindow: 262144 },
     { provider: 'howtofix', model: 'qwen3.7-max', bucket: 'daily', priority: 45, supportsTools: true, supportsVision: false, contextWindow: 262144 },
     { provider: 'openrouter', model: 'meta/muse-ember-1.1:free', bucket: 'daily', priority: 50, supportsTools: false, supportsVision: true, contextWindow: 1048576 },
+    // TeleAI one-time package expiring 2027-01-05 — earliest onetime
+    // expiry, so the bucket sort burns it before Qianwen (2027-01-07).
+    // 1M context, ~967M tokens left. Pure text only, no tools yet.
+    { provider: 'teleai', model: 'Xing4.1-Preview', bucket: 'onetime', priority: 5, supportsTools: false, supportsVision: false, contextWindow: 1048576, expiresAt: '2027-01-05' },
     // Qianwen one-time quota, mostly expiring 2027-01-07; fast first,
     // slow flagships as backstops (same lesson as the Mika chain).
     { provider: 'qianwen', model: 'qwen3-coder-flash-2025-07-28', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-01-07' },
