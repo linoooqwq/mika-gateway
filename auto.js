@@ -63,6 +63,16 @@ const PROVIDERS = {
     // free-list models: the same key also holds paid Standard balance.
     reset: { tzOffsetMinutes: 480, hour: 1 },
   },
+  tokenfuture: {
+    // Gift balance only: the key must stay on the 公益 (gift) group, which
+    // deducts gift balance only. Daily check-in gift expires at Beijing midnight,
+    // so this is the most perishable quota on the chain and burns first.
+    // Verified 2026-12-12: GPT gift group, gpt-6.1-terra / gpt-6-luna reply.
+    base: process.env.PROVIDER_TOKENFUTURE_BASE || 'https://tokenfuture.si/v1',
+    key: process.env.PROVIDER_TOKENFUTURE_KEY || '',
+    optional: true,
+    reset: { tzOffsetMinutes: 480, hour: 0 },
+  },
   baichuan: {
     // Not wired in phase 1 (no key yet); present so the supportsTools:false
     // filtering path is real. Tool-call JSON from Baichuan is often broken,
@@ -80,6 +90,11 @@ const PROVIDERS = {
 // expiresAt (one-time quota expiry, for burn-earliest-first).
 const DEFAULT_CHAINS = {
   auto: [
+    // TokenFuture gift balance expires at Beijing midnight (check-in
+    // $1->$7/day): burn it before every other daily pool. Vision untested,
+    // so text chain only; tool-param rejection fails over without tripping.
+    { provider: 'tokenfuture', model: 'gpt-6.1-terra', bucket: 'daily', priority: 1, supportsTools: true, supportsVision: false, contextWindow: 262144 },
+    { provider: 'tokenfuture', model: 'gpt-6-luna', bucket: 'daily', priority: 2, supportsTools: true, supportsVision: false, contextWindow: 262144 },
     { provider: 'groq', model: 'openai/gpt-oss-120b', bucket: 'daily', priority: 10, supportsTools: true, supportsVision: false, contextWindow: 131072 },
     { provider: 'gemini', model: 'gemini-3.5-flash-lite', bucket: 'daily', priority: 5, supportsTools: true, supportsVision: true, contextWindow: 1048576 },
     { provider: 'gemini', model: 'gemini-3.5-flash', bucket: 'daily', priority: 15, supportsTools: true, supportsVision: true, contextWindow: 1048576 },
