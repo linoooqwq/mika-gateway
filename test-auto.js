@@ -95,6 +95,16 @@ async function main() {
       assert.strictEqual(new Date(a.nextResetMs('gemini', Date.parse('2026-12-12T15:00:00+08:00'))).toISOString(), '2026-12-12T08:00:00.000Z');
       assert.strictEqual(new Date(a.nextResetMs('gemini', Date.parse('2026-12-12T17:00:00+08:00'))).toISOString(), '2026-12-13T08:00:00.000Z');
     });
+    check('DeepSeek off-peak gate: weekday peak windows excluded', () => {
+      const off = a.isDeepSeekOffPeak;
+      // 2026-12-14 is a Monday; 12-12 Sat, 12-13 Sun.
+      assert.strictEqual(off(Date.parse('2026-12-14T02:00:00Z')), false); // Mon 01-04 UTC peak
+      assert.strictEqual(off(Date.parse('2026-12-14T08:00:00Z')), false); // Mon 06-10 UTC peak
+      assert.strictEqual(off(Date.parse('2026-12-14T05:00:00Z')), true);  // between windows
+      assert.strictEqual(off(Date.parse('2026-12-14T12:00:00Z')), true);  // after windows
+      assert.strictEqual(off(Date.parse('2026-12-12T02:00:00Z')), true);  // Saturday
+      assert.strictEqual(off(Date.parse('2026-12-13T08:00:00Z')), true);  // Sunday
+    });
     check('vision chain has 5+ candidates across daily+onetime', () => {
       const v = a.CHAINS['auto-vision'];
       assert(v.length >= 5);

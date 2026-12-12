@@ -164,7 +164,10 @@ const PROVIDERS = {
     // 01:09: deepseek-flash 200 (one transient read timeout on the
     // first try, then 200 in ~15s), deepseek-v4-pro 200. Balance
     // bucket, after Runcomputer's free models, so the paid balance
-    // is only touched when the free candidates fail.
+    // is only touched when the free candidates fail. Off-peak only
+    // (user rule 2026-12-13 01:20): peak Mon-Fri 01:00-04:00 and
+    // 06:00-10:00 UTC is double price; off-peak $0.15 in / $0.60 out
+    // per 1M tokens. Context window 1M tokens (official docs).
     base: process.env.PROVIDER_DEEPSEEK_BASE || 'https://api.deepseek.com/v1',
     key: process.env.PROVIDER_DEEPSEEK_KEY || '',
     optional: true,
@@ -175,7 +178,8 @@ const PROVIDERS = {
 // Candidate fields: provider, model (whitelist: free models only),
 // bucket: daily|onetime|balance|nokey, priority (in-bucket tiebreak,
 // fast models first), supportsTools, supportsVision, contextWindow,
-// expiresAt (one-time quota expiry, for burn-earliest-first).
+// expiresAt (one-time quota expiry, for burn-earliest-first),
+// offPeakOnly (only offered outside the provider's peak-price hours).
 const DEFAULT_CHAINS = {
   auto: [
     // TokenFuture gift balance expires at Beijing midnight (check-in
@@ -227,7 +231,8 @@ const DEFAULT_CHAINS = {
     // Runcomputer $0 models, chain tail: free pool may be slow/congested.
     { provider: 'runcomputer', model: 'deepseek-v4.1-flash-1017', bucket: 'balance', priority: 90, supportsTools: true, supportsVision: false, contextWindow: 1048576 },
     { provider: 'runcomputer', model: 'subq-savant-1.4-free', bucket: 'balance', priority: 95, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
-    { provider: 'deepseek', model: 'deepseek-flash', bucket: 'balance', priority: 96, supportsTools: true, supportsVision: false, contextWindow: 65536 },
+    // Off-peak only (see isDeepSeekOffPeak): peak is 2x the price.
+    { provider: 'deepseek', model: 'deepseek-flash', bucket: 'balance', priority: 96, supportsTools: true, supportsVision: false, contextWindow: 1048576, offPeakOnly: true },
     // Token Harbor :free backstop (see provider note: live 200 not yet observed).
     { provider: 'tokenharbor', model: 'deepseek-v4.1-flash:free', bucket: 'balance', priority: 97, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     { provider: 'tokenharbor', model: 'mimo-v2.6-flash:free', bucket: 'balance', priority: 98, supportsTools: false, supportsVision: false, contextWindow: 131072 },
@@ -423,6 +428,23 @@ function estimateTokens(parsed) {
   catch { return 0; }
 }
 
+// DeepSeek official pricing (Models & Pricing page, verified 2026-12-13):
+// peak = Mon-Fri 01:00-04:00 UTC and 06:00-10:00 UTC (Beijing 09:00-12:00
+// and 14:00-18:00); off-peak is exactly half price, including all weekends.
+// Chinese public holidays are off-peak all day too, but the gateway has no
+// holiday calendar, so holidays are treated as normal weekdays (safe side:
+// we may skip a cheap window, never pay a peak rate).
+// deepseek-flash: $0.15 in / $0.60 out per 1M tokens off-peak, double at peak.
+function isDeepSeekOffPeak(now = Date.now()) {
+  const d = new Date(now);
+  const day = d.getUTCDay(); // 0 Sun .. 6 Sat
+  if (day === 0 || day === 6) return true;
+  const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
+  if (mins >= 60 && mins < 240) return false;  // 01:00-04:00 UTC
+  if (mins >= 360 && mins < 600) return false; // 06:00-10:00 UTC
+  return true;
+}
+
 // Build the ordered attempt list for auto / auto-vision. Image-bearing auto
 // requests silently upgrade to the vision chain. Tool requests filter out
 // supportsTools:false candidates before anything is sent (streaming cannot
@@ -436,6 +458,7 @@ function autoAttempts(virtualModel, parsed) {
     const p = PROVIDERS[c.provider];
     if (!providerConfigured(p)) return false;
     if (wantTools && !c.supportsTools) return false;
+    if (c.offPeakOnly && !isDeepSeekOffPeak()) return false;
     if (chainName === 'auto-vision' && !c.supportsVision) return false;
     if (c.contextWindow && est > c.contextWindow) return false;
     if (circuitOpen(c.provider, c.model)) return false;
@@ -491,4 +514,5 @@ module.exports = {
   circuitOpen, tripCircuit, clearCircuit, circuitSnapshot,
   classifyFailure, classifyNetworkError, nextResetMs,
   hasImage, autoAttempts, checkRateLimit, RATE_LIMIT_PER_MIN,
+  isDeepSeekOffPeak,
 };
