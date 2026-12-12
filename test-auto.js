@@ -7,7 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-const hits = { qianwen: [], tokenhub: [], groq: [], baichuan: [], bailian: [], grexlabs: [], malibu: [], gemini: [], cloudflare: [], openrouter: [], howtofix: [] };
+const hits = { qianwen: [], tokenhub: [], groq: [], baichuan: [], bailian: [], grexlabs: [], malibu: [], tokenharbor: [], gemini: [], cloudflare: [], openrouter: [], howtofix: [] };
 let behavior = {}; // "provider:model" -> {status, body, stream}
 function mock(name) {
   return http.createServer((req, res) => {
@@ -54,6 +54,7 @@ async function main() {
     PROVIDER_BAICHUAN_BASE: `http://127.0.0.1:${ports.baichuan}/v1`, PROVIDER_BAICHUAN_KEY: 'k4',
     PROVIDER_BAILIAN_BASE: `http://127.0.0.1:${ports.bailian}/v1`, PROVIDER_BAILIAN_KEY: 'k9',
     PROVIDER_MALIBU_BASE: `http://127.0.0.1:${ports.malibu}/v1`, PROVIDER_MALIBU_KEY: 'k10',
+    PROVIDER_TOKENHARBOR_BASE: `http://127.0.0.1:${ports.tokenharbor}/v1`, PROVIDER_TOKENHARBOR_KEY: 'k11',
     PROVIDER_GEMINI_BASE: `http://127.0.0.1:${ports.gemini}/v1beta/openai`, PROVIDER_GEMINI_KEY: 'k5',
     PROVIDER_CLOUDFLARE_BASE: `http://127.0.0.1:${ports.cloudflare}/ai/v1`, PROVIDER_CLOUDFLARE_KEY: 'k6', PROVIDER_CLOUDFLARE_ACCOUNT_ID: 'acct-test',
     PROVIDER_OPENROUTER_BASE: `http://127.0.0.1:${ports.openrouter}/api/v1`, PROVIDER_OPENROUTER_KEY: 'k7',
@@ -249,6 +250,8 @@ async function main() {
         behavior[`grexlabs:${m}`] = { status: 429, body: { error: { message: 'quota exceeded' } } };
       behavior['malibu:llama-3.2-3b-instruct'] = { status: 429, body: { error: { message: 'quota exceeded' } } };
       behavior['malibu:glm-5.3-flash-uncensored'] = { status: 429, body: { error: { message: 'quota exceeded' } } };
+      for (const m of ['deepseek-v4.1-flash:free', 'mimo-v2.6-flash:free'])
+        behavior[`tokenharbor:${m}`] = { status: 429, body: { error: { message: 'quota exceeded' } } };
       const r = await call({ model: 'auto', messages: msg, tools: [{ type: 'function', function: { name: 'f' } }] });
       check('all-fail returns 502 with tried[] and baichuan filtered for tools', () => {
         assert.strictEqual(r.status, 502);
@@ -320,7 +323,7 @@ async function main() {
   // 7. no Groq key -> skipped silently, auto still works via qianwen
   {
     try { fs.unlinkSync(path.join(__dirname, 'circuit-state.json')); } catch {}
-    const env2 = { ...env, PROVIDER_GROQ_KEY: '', PROVIDER_GEMINI_KEY: '', PROVIDER_CLOUDFLARE_KEY: '', PROVIDER_OPENROUTER_KEY: '', PROVIDER_HOWTOFIX_KEY: '', PROVIDER_BAICHUAN_KEY: '', PROVIDER_BAILIAN_KEY: '', PROVIDER_MALIBU_KEY: '', PORT: String(gwPort + 1) };
+    const env2 = { ...env, PROVIDER_GROQ_KEY: '', PROVIDER_GEMINI_KEY: '', PROVIDER_CLOUDFLARE_KEY: '', PROVIDER_OPENROUTER_KEY: '', PROVIDER_HOWTOFIX_KEY: '', PROVIDER_BAICHUAN_KEY: '', PROVIDER_BAILIAN_KEY: '', PROVIDER_MALIBU_KEY: '', PROVIDER_TOKENHARBOR_KEY: '', PORT: String(gwPort + 1) };
     const gw2 = spawn('node', ['index.js'], { cwd: __dirname, env: env2 });
     try {
       const base2 = `http://127.0.0.1:${gwPort + 1}`;

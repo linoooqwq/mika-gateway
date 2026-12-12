@@ -139,6 +139,22 @@ const PROVIDERS = {
     optional: true,
     reset: { utcHour: 0 },
   },
+  tokenharbor: {
+    // Token Harbor: $0 plan, no card, :free ids on a value-based
+    // allowance per rolling 7-day period (60 req/min, 1800/hr).
+    // Key via PROVIDER_TOKENHARBOR_KEY. Free ids rotate; the two
+    // verified in Dec 2026 are deepseek-v4.1-flash:free and
+    // mimo-v2.6-flash:free. NOTE 2026-12-13 00:40: key is valid (429s,
+    // not 401/403) but no live 200 was observed from the VM that
+    // night — two 429 rate limits, then a read timeout. Kept as a
+    // low-priority backstop (balance bucket, after Runcomputer);
+    // failover + circuit breaker skip it while it misbehaves, and
+    // supportsTools stays false until a live 200 with tools is seen.
+    base: process.env.PROVIDER_TOKENHARBOR_BASE || 'https://tokenharbor.ai/v1',
+    key: process.env.PROVIDER_TOKENHARBOR_KEY || '',
+    optional: true,
+    reset: null, // rolling 7-day allowance, no fixed reset
+  },
 };
 
 // Candidate fields: provider, model (whitelist: free models only),
@@ -196,6 +212,9 @@ const DEFAULT_CHAINS = {
     // Runcomputer $0 models, chain tail: free pool may be slow/congested.
     { provider: 'runcomputer', model: 'deepseek-v4.1-flash-1017', bucket: 'balance', priority: 90, supportsTools: true, supportsVision: false, contextWindow: 1048576 },
     { provider: 'runcomputer', model: 'subq-savant-1.4-free', bucket: 'balance', priority: 95, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
+    // Token Harbor :free backstop (see provider note: live 200 not yet observed).
+    { provider: 'tokenharbor', model: 'deepseek-v4.1-flash:free', bucket: 'balance', priority: 97, supportsTools: false, supportsVision: false, contextWindow: 131072 },
+    { provider: 'tokenharbor', model: 'mimo-v2.6-flash:free', bucket: 'balance', priority: 98, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     // GrexLabs no-key backstop (nokey bucket, last): verified 200 live.
     { provider: 'grexlabs', model: 'deepseek/deepseek-v4:free', bucket: 'nokey', priority: 10, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     { provider: 'grexlabs', model: 'moonshotai/kimi-k4:free', bucket: 'nokey', priority: 20, supportsTools: false, supportsVision: true, contextWindow: 131072 },
