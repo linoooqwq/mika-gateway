@@ -73,6 +73,15 @@ const PROVIDERS = {
     optional: true,
     reset: { tzOffsetMinutes: 480, hour: 0 },
   },
+  runcomputer: {
+    // Two $0 models only (deepseek-v4.1-flash-1017, subq-savant-1.4-free);
+    // every other model on the key is paid, balance $0. Verified 2026-12-12.
+    // Free pool can be slow, so chain-tail only.
+    base: process.env.PROVIDER_RUNCOMPUTER_BASE || 'https://api.runcomputer.id/v1',
+    key: process.env.PROVIDER_RUNCOMPUTER_KEY || '',
+    optional: true,
+    reset: { tzOffsetMinutes: 480, hour: 0 },
+  },
   baichuan: {
     // Not wired in phase 1 (no key yet); present so the supportsTools:false
     // filtering path is real. Tool-call JSON from Baichuan is often broken,
@@ -119,6 +128,9 @@ const DEFAULT_CHAINS = {
     { provider: 'tokenhub', model: 'step-5', bucket: 'onetime', priority: 40, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },
     { provider: 'tokenhub', model: 'minimax-m4', bucket: 'onetime', priority: 50, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },
     { provider: 'tokenhub', model: 'glm-5.3', bucket: 'onetime', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 202752, expiresAt: '2027-12-07' },
+    // Runcomputer $0 models, chain tail: free pool may be slow/congested.
+    { provider: 'runcomputer', model: 'deepseek-v4.1-flash-1017', bucket: 'balance', priority: 90, supportsTools: true, supportsVision: false, contextWindow: 1048576 },
+    { provider: 'runcomputer', model: 'subq-savant-1.4-free', bucket: 'balance', priority: 95, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
     // Balance-type, pure-text only, last resort. Skipped until a key is set.
     { provider: 'baichuan', model: 'Baichuan4-Turbo', bucket: 'balance', priority: 99, supportsTools: false, supportsVision: false, contextWindow: 131072 },
   ],
