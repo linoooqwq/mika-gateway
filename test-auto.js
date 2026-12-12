@@ -7,7 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-const hits = { qianwen: [], tokenhub: [], groq: [], baichuan: [], gemini: [], cloudflare: [], openrouter: [], howtofix: [] };
+const hits = { qianwen: [], tokenhub: [], groq: [], baichuan: [], bailian: [], gemini: [], cloudflare: [], openrouter: [], howtofix: [] };
 let behavior = {}; // "provider:model" -> {status, body, stream}
 function mock(name) {
   return http.createServer((req, res) => {
@@ -52,6 +52,7 @@ async function main() {
     UPSTREAM2_BASE: `http://127.0.0.1:${ports.tokenhub}/v1`, UPSTREAM2_KEY: 'k2',
     PROVIDER_GROQ_BASE: `http://127.0.0.1:${ports.groq}/openai/v1`, PROVIDER_GROQ_KEY: 'k3',
     PROVIDER_BAICHUAN_BASE: `http://127.0.0.1:${ports.baichuan}/v1`, PROVIDER_BAICHUAN_KEY: 'k4',
+    PROVIDER_BAILIAN_BASE: `http://127.0.0.1:${ports.bailian}/v1`, PROVIDER_BAILIAN_KEY: 'k9',
     PROVIDER_GEMINI_BASE: `http://127.0.0.1:${ports.gemini}/v1beta/openai`, PROVIDER_GEMINI_KEY: 'k5',
     PROVIDER_CLOUDFLARE_BASE: `http://127.0.0.1:${ports.cloudflare}/ai/v1`, PROVIDER_CLOUDFLARE_KEY: 'k6', PROVIDER_CLOUDFLARE_ACCOUNT_ID: 'acct-test',
     PROVIDER_OPENROUTER_BASE: `http://127.0.0.1:${ports.openrouter}/api/v1`, PROVIDER_OPENROUTER_KEY: 'k7',
@@ -237,8 +238,10 @@ async function main() {
     // even when everything before it fails)
     {
       behavior = { ...behavior };
-      for (const m of ['qwen3-vl-flash', 'kimi-k3.1-pro', 'deepseek-v4-pro-0813', 'qwen3.7-max-2026-06-08', 'glm-5.4'])
+      for (const m of ['qwen3-vl-flash', 'kimi-k2.7-code', 'deepseek-v4-pro-0813', 'qwen3.7-plus', 'glm-5.3'])
         behavior[`qianwen:${m}`] = { status: 403, body: { error: { message: 'insufficient_quota' } } };
+      for (const m of ['qwen3.7-plus', 'kimi-k2.7-code', 'glm-5.3', 'qwen-max', 'deepseek-v4-pro-0813'])
+        behavior[`bailian:${m}`] = { status: 403, body: { error: { message: 'insufficient_quota' } } };
       for (const m of ['minimax-m3.1-flash', 'mimo-v2.6-flash', 'hy4', 'step-5', 'minimax-m4', 'glm-5.3'])
         behavior[`tokenhub:${m}`] = { status: 402, body: { error: { message: 'insufficient balance' } } };
       const r = await call({ model: 'auto', messages: msg, tools: [{ type: 'function', function: { name: 'f' } }] });

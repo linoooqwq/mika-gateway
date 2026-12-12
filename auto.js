@@ -93,13 +93,25 @@ const PROVIDERS = {
     reset: null, // one-time package, no daily reset
   },
   baichuan: {
-    // Not wired in phase 1 (no key yet); present so the supportsTools:false
-    // filtering path is real. Tool-call JSON from Baichuan is often broken,
-    // so it must never receive tool requests.
+    // User 2026-12-12: 百川就算了，不接。Provider entry kept only so the
+    // supportsTools:false filtering path stays real in tests; the chain
+    // entry below is the last-resort fallback and never fires without a key.
+    // Tool-call JSON from Baichuan is often broken, so it must never
+    // receive tool requests.
     base: process.env.PROVIDER_BAICHUAN_BASE || 'https://api.baichuan-ai.com/v1',
     key: process.env.PROVIDER_BAICHUAN_KEY || '',
     optional: true,
     reset: null,
+  },
+  bailian: {
+    // Alibaba Bailian (DashScope compatible mode): same model families as
+    // Qianwen but a separate quota pool. 2026-12-12 console check: 234
+    // models with quota, 10 key models 995.96万/1000万, mostly expiring
+    // 2027-01-07. Added 2026-12-12; key via PROVIDER_BAILIAN_KEY in .env.
+    base: process.env.PROVIDER_BAILIAN_BASE || 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    key: process.env.PROVIDER_BAILIAN_KEY || '',
+    optional: true,
+    reset: null, // one-time quota, no daily reset
   },
 };
 
@@ -130,10 +142,21 @@ const DEFAULT_CHAINS = {
     // slow flagships as backstops (same lesson as the Mika chain).
     { provider: 'qianwen', model: 'qwen3-coder-flash-2025-07-28', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-01-07' },
     { provider: 'qianwen', model: 'qwen3-vl-flash', bucket: 'onetime', priority: 20, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
-    { provider: 'qianwen', model: 'kimi-k3.1-pro', bucket: 'onetime', priority: 30, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-02-02' },
+    // 2026-12-12 cleanup: kimi-k3.1-pro, qwen3.7-max-2026-06-08 and glm-5.4
+    // all hit 0 on Qianwen (console 22:41); replaced with verified-full
+    // kimi-k2.7-code, qwen3.7-plus, glm-5.3. deepseek-v4-pro-0813 kept
+    // (95.96万 left).
+    { provider: 'qianwen', model: 'kimi-k2.7-code', bucket: 'onetime', priority: 30, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-01-07' },
     { provider: 'qianwen', model: 'deepseek-v4-pro-0813', bucket: 'onetime', priority: 40, supportsTools: true, supportsVision: false, contextWindow: 131072, expiresAt: '2027-01-07' },
-    { provider: 'qianwen', model: 'qwen3.7-max-2026-06-08', bucket: 'onetime', priority: 50, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-01-07' },
-    { provider: 'qianwen', model: 'glm-5.4', bucket: 'onetime', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 202752, expiresAt: '2027-03-05' },
+    { provider: 'qianwen', model: 'qwen3.7-plus', bucket: 'onetime', priority: 50, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-01-07' },
+    { provider: 'qianwen', model: 'glm-5.3', bucket: 'onetime', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 202752, expiresAt: '2027-01-07' },
+    // Bailian one-time quota, same 2027-01-07 expiry as Qianwen; priorities
+    // sit after Qianwen so existing failover order is unchanged.
+    { provider: 'bailian', model: 'qwen3.7-plus', bucket: 'onetime', priority: 70, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-01-07' },
+    { provider: 'bailian', model: 'kimi-k2.7-code', bucket: 'onetime', priority: 72, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-01-07' },
+    { provider: 'bailian', model: 'glm-5.3', bucket: 'onetime', priority: 74, supportsTools: true, supportsVision: false, contextWindow: 202752, expiresAt: '2027-01-07' },
+    { provider: 'bailian', model: 'qwen-max', bucket: 'onetime', priority: 76, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-01-07' },
+    { provider: 'bailian', model: 'deepseek-v4-pro-0813', bucket: 'onetime', priority: 78, supportsTools: true, supportsVision: false, contextWindow: 131072, expiresAt: '2027-01-07' },
     // TokenHub one-time quota expiring 2027-12-07: later expiry, so the
     // bucket sort naturally burns Qianwen first.
     { provider: 'tokenhub', model: 'minimax-m3.1-flash', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },
@@ -157,6 +180,8 @@ const DEFAULT_CHAINS = {
     { provider: 'cloudflare', model: '@cf/meta/llama-3.2-11b-vision-instruct', bucket: 'daily', priority: 30, supportsTools: false, supportsVision: true, contextWindow: 131072 },
     { provider: 'qianwen', model: 'qwen3-vl-plus-2025-12-19', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
     { provider: 'qianwen', model: 'qwen3-vl-flash', bucket: 'onetime', priority: 20, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
+    { provider: 'bailian', model: 'qwen-vl-ocr-2025-11-20', bucket: 'onetime', priority: 30, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
+    { provider: 'bailian', model: 'qwen-vl-ocr', bucket: 'onetime', priority: 40, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
     { provider: 'tokenhub', model: 'hunyuan-turbos-vision-video-20250728', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-12-08' },
   ],
 };
