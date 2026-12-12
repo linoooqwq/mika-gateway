@@ -155,6 +155,21 @@ const PROVIDERS = {
     optional: true,
     reset: null, // rolling 7-day allowance, no fixed reset
   },
+  deepseek: {
+    // Official DeepSeek API: pay per token, no free tier; top-up
+    // balance never expires. Key via PROVIDER_DEEPSEEK_KEY. Only
+    // deepseek-flash is wired (cheap, ~$0.15-0.30/M input);
+    // deepseek-v4-pro is deliberately NOT in the chain — user said
+    // 2026-12-13 01:10 it is too expensive. Live-tested 2026-12-13
+    // 01:09: deepseek-flash 200 (one transient read timeout on the
+    // first try, then 200 in ~15s), deepseek-v4-pro 200. Balance
+    // bucket, after Runcomputer's free models, so the paid balance
+    // is only touched when the free candidates fail.
+    base: process.env.PROVIDER_DEEPSEEK_BASE || 'https://api.deepseek.com/v1',
+    key: process.env.PROVIDER_DEEPSEEK_KEY || '',
+    optional: true,
+    reset: null, // topped-up balance does not expire
+  },
 };
 
 // Candidate fields: provider, model (whitelist: free models only),
@@ -212,6 +227,7 @@ const DEFAULT_CHAINS = {
     // Runcomputer $0 models, chain tail: free pool may be slow/congested.
     { provider: 'runcomputer', model: 'deepseek-v4.1-flash-1017', bucket: 'balance', priority: 90, supportsTools: true, supportsVision: false, contextWindow: 1048576 },
     { provider: 'runcomputer', model: 'subq-savant-1.4-free', bucket: 'balance', priority: 95, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
+    { provider: 'deepseek', model: 'deepseek-flash', bucket: 'balance', priority: 96, supportsTools: true, supportsVision: false, contextWindow: 65536 },
     // Token Harbor :free backstop (see provider note: live 200 not yet observed).
     { provider: 'tokenharbor', model: 'deepseek-v4.1-flash:free', bucket: 'balance', priority: 97, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     { provider: 'tokenharbor', model: 'mimo-v2.6-flash:free', bucket: 'balance', priority: 98, supportsTools: false, supportsVision: false, contextWindow: 131072 },
