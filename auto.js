@@ -350,7 +350,12 @@ const REGION_RE = /FAILED_PRECONDITION|user location is not supported|location i
 // request uses (tools, image input, response_format, ...). Another
 // candidate may accept it, so fail over — but do NOT trip the circuit:
 // the same model may serve a plainer request fine (noTrip).
-const PARAM_UNSUPPORTED_RE = /(does not support|do not support|not supported|unsupported|not allowed|not permitted)[^.]{0,80}(tool|function|image|vision|audio|response_format|parameter|param|max_tokens|temperature|stream|seed|logprobs)|(tool|function calling|image|vision|response_format)[^.]{0,40}(does not support|not supported|unsupported)/i;
+// reasoning_content/reasoning included: a strict upstream rejects the
+// thinking-trace field a reasoning model attached to assistant messages
+// ("property 'reasoning_content' is unsupported"); the gateway strips it
+// before forwarding, but a 400 that still mentions it must fail over
+// instead of being passed straight back to the client.
+const PARAM_UNSUPPORTED_RE = /(does not support|do not support|not supported|unsupported|not allowed|not permitted)[^.]{0,80}(tool|function|image|vision|audio|response_format|parameter|param|max_tokens|temperature|stream|seed|logprobs|reasoning_content|reasoning)|(tool|function calling|image|vision|response_format|reasoning_content|reasoning)[^.]{0,40}(does not support|not supported|unsupported)/i;
 const CONTEXT_RE = /context[_ ]length|maximum context|too many tokens|input is too long|prompt is too long/i;
 const PERMISSION_RE = /permission|forbidden|access denied|not authorized|unauthorized for|无权限|没有权限/i;
 

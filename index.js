@@ -114,12 +114,30 @@ function authorized(req) {
 // 402 included: TokenHub reports exhausted free quota as 402.
 const FAILOVER_STATUSES = new Set([401, 402, 403, 404, 429]);
 
+// Reasoning models attach `reasoning_content` (sometimes `reasoning`) to
+// their assistant messages; the next turn echoes those messages back, and
+// strict upstreams reject the unknown property with a 400
+// ("property 'reasoning_content' is unsupported"). The thinking trace is
+// never needed by the next model, so drop it before forwarding.
+function stripReasoningFields(parsed) {
+  const msgs = parsed && parsed.messages;
+  if (!Array.isArray(msgs)) return false;
+  let stripped = false;
+  for (const m of msgs) {
+    if (!m || m.role !== 'assistant') continue;
+    if ('reasoning_content' in m) { delete m.reasoning_content; stripped = true; }
+    if ('reasoning' in m) { delete m.reasoning; stripped = true; }
+  }
+  return stripped;
+}
+
 async function handleProxy(req, res, url) {
   const chunks = [];
   for await (const c of req) chunks.push(c);
-  const rawBody = Buffer.concat(chunks);
+  let rawBody = Buffer.concat(chunks);
   let parsed = null;
   try { parsed = JSON.parse(rawBody.toString('utf8')); } catch {}
+  if (stripReasoningFields(parsed)) rawBody = Buffer.from(JSON.stringify(parsed));
   const model = (parsed && parsed.model) || null;
   const isAuto = model === 'auto' || model === 'auto-vision';
 

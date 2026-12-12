@@ -20,7 +20,7 @@ function mock(name) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ object: 'list', data: [{ id: 'upstream-model-1', object: 'model' }] }));
       }
-      hits[name].push({ url: req.url, model: body.model, tools: Boolean(body.tools) });
+      hits[name].push({ url: req.url, model: body.model, tools: Boolean(body.tools), reasoning: (body.messages || []).some(m => m && m.role === 'assistant' && ('reasoning_content' in m || 'reasoning' in m)) });
       const b = behavior[`${name}:${body.model}`] || behavior[name] || {};
       if (b.stream) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -128,6 +128,12 @@ async function main() {
       assert.strictEqual(param.reason, 'param_unsupported');
       assert.strictEqual(param.failover, true);
       assert.strictEqual(param.noTrip, true);
+    });
+    check('400 reasoning_content unsupported fails over', () => {
+      const rc = a.classifyFailure('groq', 400, '{"error":{"message":"\'messages.7\' : for \'role:assistant\' the following must be satisfied[(\'messages.7\' : property \'reasoning_content\' is unsupported)]"}}');
+      assert.strictEqual(rc.reason, 'param_unsupported');
+      assert.strictEqual(rc.failover, true);
+      assert.strictEqual(rc.noTrip, true);
     });
     check('403 split: quota vs region vs permission', () => {
       assert.strictEqual(a.classifyFailure('qianwen', 403, 'insufficient_quota').reason, 'quota_exhausted');
@@ -298,6 +304,24 @@ async function main() {
       check('toolbox route regression', () => assert.strictEqual(t.status, 200));
       const relay = await fetch(base + '/relay-admin');
       check('relay route regression', () => assert(relay.status < 500));
+    }
+
+    // 5b. gateway strips reasoning_content from assistant messages before
+    // forwarding (Mika 400, 2026-12-13: a strict upstream rejects the
+    // thinking-trace field a reasoning model attached to its own messages)
+    {
+      behavior = {};
+      const r = await call({ model: 'deepseek-v4.1-flash-1017', messages: [
+        { role: 'user', content: 'hi' },
+        { role: 'assistant', content: 'ok', reasoning_content: 'chain of thought', reasoning: 'more thought' },
+        { role: 'user', content: 'continue' },
+      ] });
+      check('assistant reasoning_content stripped before upstream', () => {
+        assert.strictEqual(r.status, 200);
+        const hit = hits.qianwen[hits.qianwen.length - 1];
+        assert(hit, 'upstream not hit');
+        assert.strictEqual(hit.reasoning, false);
+      });
     }
 
     // 4. streaming partial then upstream dies: no retry, process survives
