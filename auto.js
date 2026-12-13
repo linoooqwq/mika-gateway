@@ -196,6 +196,28 @@ const PROVIDERS = {
     optional: true,
     reset: null, // daily refill
   },
+  telnyx: {
+    // Telnyx Pretrial: $25 AI credits, 30 days (registered 2026-12-13,
+    // expires ~2027-01-12). No card/payment/real-name. OpenAI base
+    // https://api.telnyx.com/v2/ai/openai (Playground also offers a
+    // Responses API at /responses). Playground models include
+    // deepseek-ai/DeepSeek-V4.1-Flash-1017 (default),
+    // zai-org/GLM-5.3-Flash, moonshotai/Kimi-K3. Key via
+    // PROVIDER_TELNYX_KEY. NOTE: the Portal API Keys list shows only a
+    // Key Identifier — the real secret is shown once in the creation
+    // dialog. The first key's secret was lost (direct curl with the
+    // identifier 401s "malformed" on every endpoint incl. plain
+    // /v2/api_keys); the replacement key (2026-12-13 16:29, old one
+    // deleted — Pretrial allows only 1 key) had its true secret pasted
+    // from the browser clipboard straight into .env, never read back.
+    // Live 200 via the gateway still pending verification. Only the
+    // Playground-default model is wired; GLM/Kimi stay out until each
+    // is verified live. Tools/vision unverified, so both false.
+    base: process.env.PROVIDER_TELNYX_BASE || 'https://api.telnyx.com/v2/ai/openai',
+    key: process.env.PROVIDER_TELNYX_KEY || '',
+    optional: true,
+    reset: null, // one-time $25 credit, 30-day expiry, no refill
+  },
 };
 
 // Candidate fields: provider, model (whitelist: free models only),
@@ -252,6 +274,11 @@ const DEFAULT_CHAINS = {
     { provider: 'bailian', model: 'glm-5.3', bucket: 'onetime', priority: 74, supportsTools: true, supportsVision: false, contextWindow: 202752, expiresAt: '2027-01-07' },
     { provider: 'bailian', model: 'qwen-max', bucket: 'onetime', priority: 76, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-01-07' },
     { provider: 'bailian', model: 'deepseek-v4-pro-0813', bucket: 'onetime', priority: 78, supportsTools: true, supportsVision: false, contextWindow: 131072, expiresAt: '2027-01-07' },
+    // Telnyx Pretrial $25 AI credits, 30 days (registered 2026-12-13,
+    // expires ~2027-01-12): onetime expiry sits after Qianwen/Bailian
+    // (2027-01-07) and before TokenHub (2027-12-07), so the bucket
+    // sort burns it third. Only the Playground-default model wired.
+    { provider: 'telnyx', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1017', bucket: 'onetime', priority: 80, supportsTools: false, supportsVision: false, contextWindow: 131072, expiresAt: '2027-01-12' },
     // TokenHub one-time quota expiring 2027-12-07: later expiry, so the
     // bucket sort naturally burns Qianwen first.
     { provider: 'tokenhub', model: 'minimax-m3.1-flash', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },

@@ -7,7 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-const hits = { qianwen: [], tokenhub: [], groq: [], baichuan: [], bailian: [], grexlabs: [], malibu: [], tokenharbor: [], deepseek: [], gemini: [], cloudflare: [], openrouter: [], howtofix: [], freepi: [], kado: [] };
+const hits = { qianwen: [], tokenhub: [], groq: [], baichuan: [], bailian: [], grexlabs: [], malibu: [], tokenharbor: [], deepseek: [], gemini: [], cloudflare: [], openrouter: [], howtofix: [], freepi: [], kado: [], telnyx: [] };
 let behavior = {}; // "provider:model" -> {status, body, stream}
 function mock(name) {
   return http.createServer((req, res) => {
@@ -58,6 +58,7 @@ async function main() {
     PROVIDER_DEEPSEEK_BASE: `http://127.0.0.1:${ports.deepseek}/v1`, PROVIDER_DEEPSEEK_KEY: 'k12',
     PROVIDER_FREEPI_BASE: `http://127.0.0.1:${ports.freepi}/v1`, PROVIDER_FREEPI_KEY: 'k13',
     PROVIDER_KADO_BASE: `http://127.0.0.1:${ports.kado}/v1`, PROVIDER_KADO_KEY: 'k14',
+    PROVIDER_TELNYX_BASE: `http://127.0.0.1:${ports.telnyx}/v1`, PROVIDER_TELNYX_KEY: 'k15',
     PROVIDER_GEMINI_BASE: `http://127.0.0.1:${ports.gemini}/v1beta/openai`, PROVIDER_GEMINI_KEY: 'k5',
     PROVIDER_CLOUDFLARE_BASE: `http://127.0.0.1:${ports.cloudflare}/ai/v1`, PROVIDER_CLOUDFLARE_KEY: 'k6', PROVIDER_CLOUDFLARE_ACCOUNT_ID: 'acct-test',
     PROVIDER_OPENROUTER_BASE: `http://127.0.0.1:${ports.openrouter}/api/v1`, PROVIDER_OPENROUTER_KEY: 'k7',
@@ -158,6 +159,10 @@ async function main() {
       const c = a.CHAINS.auto.find(c => c.provider === 'kado' && c.model === 'kado');
       assert(c && c.bucket === 'daily' && c.priority === 53 && c.supportsTools === false && c.supportsVision === false);
     });
+    check('telnyx wired in onetime chain ($25, expires ~2027-01-12)', () => {
+      const c = a.CHAINS.auto.find(c => c.provider === 'telnyx' && c.model === 'deepseek-ai/DeepSeek-V4.1-Flash-1017');
+      assert(c && c.bucket === 'onetime' && c.priority === 80 && c.supportsTools === false && c.supportsVision === false && c.expiresAt === '2027-01-12');
+    });
     check('prepareBody injects stable safety_identifier for kado only', () => {
       const p1 = a.prepareBody('kado', { model: 'kado', messages: [] });
       assert(/^[0-9a-f]{64}$/.test(p1.safety_identifier));
@@ -231,7 +236,7 @@ async function main() {
     }
 
     // 1b. groq 429 quota -> auto-switch to qianwen; 2. circuit skips groq next time
-    for (const [p, m] of [['gemini','gemini-3.5-flash-lite'],['groq','openai/gpt-oss-120b'],['gemini','gemini-3.5-flash'],['howtofix','deepseek-v4.1-flash-1017'],['cloudflare','@cf/qwen/qwen2.5-coder-32b-instruct'],['openrouter','openrouter/free'],['howtofix','qwen3.7-max'],['openrouter','meta/muse-ember-1.1:free'],['kado','kado'],['freepi','deepseek-v4.1-flash'],['malibu','llama-3.2-3b-instruct'],['malibu','glm-5.3-flash-uncensored']])
+    for (const [p, m] of [['gemini','gemini-3.5-flash-lite'],['groq','openai/gpt-oss-120b'],['gemini','gemini-3.5-flash'],['howtofix','deepseek-v4.1-flash-1017'],['cloudflare','@cf/qwen/qwen2.5-coder-32b-instruct'],['openrouter','openrouter/free'],['howtofix','qwen3.7-max'],['openrouter','meta/muse-ember-1.1:free'],['kado','kado'],['freepi','deepseek-v4.1-flash'],['telnyx','deepseek-ai/DeepSeek-V4.1-Flash-1017'],['malibu','llama-3.2-3b-instruct'],['malibu','glm-5.3-flash-uncensored']])
       behavior[`${p}:${m}`] = { status: 429, body: { error: { message: 'quota exceeded' } } };
     {
       const before = hits.groq.length;
@@ -297,6 +302,7 @@ async function main() {
         behavior[`tokenharbor:${m}`] = { status: 429, body: { error: { message: 'quota exceeded' } } };
       behavior['freepi:deepseek-v4.1-flash'] = { status: 429, body: { error: { message: 'quota exceeded' } } };
       behavior['kado:kado'] = { status: 429, body: { error: { message: 'quota exceeded' } } };
+      behavior['telnyx:deepseek-ai/DeepSeek-V4.1-Flash-1017'] = { status: 429, body: { error: { message: 'quota exceeded' } } };
       behavior['deepseek:deepseek-flash'] = { status: 502, body: { error: { message: 'upstream down' } } };
       const r = await call({ model: 'auto', messages: msg, tools: [{ type: 'function', function: { name: 'f' } }] });
       check('all-fail returns 502 with tried[] and no-tools candidates filtered for tools', () => {
@@ -388,7 +394,7 @@ async function main() {
   // 7. no Groq key -> skipped silently, auto still works via qianwen
   {
     try { fs.unlinkSync(path.join(__dirname, 'circuit-state.json')); } catch {}
-    const env2 = { ...env, PROVIDER_GROQ_KEY: '', PROVIDER_GEMINI_KEY: '', PROVIDER_CLOUDFLARE_KEY: '', PROVIDER_OPENROUTER_KEY: '', PROVIDER_HOWTOFIX_KEY: '', PROVIDER_BAICHUAN_KEY: '', PROVIDER_BAILIAN_KEY: '', PROVIDER_MALIBU_KEY: '', PROVIDER_TOKENHARBOR_KEY: '', PROVIDER_DEEPSEEK_KEY: '', PROVIDER_FREEPI_KEY: '', PROVIDER_KADO_KEY: '', PORT: String(gwPort + 1) };
+    const env2 = { ...env, PROVIDER_GROQ_KEY: '', PROVIDER_GEMINI_KEY: '', PROVIDER_CLOUDFLARE_KEY: '', PROVIDER_OPENROUTER_KEY: '', PROVIDER_HOWTOFIX_KEY: '', PROVIDER_BAICHUAN_KEY: '', PROVIDER_BAILIAN_KEY: '', PROVIDER_MALIBU_KEY: '', PROVIDER_TOKENHARBOR_KEY: '', PROVIDER_DEEPSEEK_KEY: '', PROVIDER_FREEPI_KEY: '', PROVIDER_KADO_KEY: '', PROVIDER_TELNYX_KEY: '', PORT: String(gwPort + 1) };
     const gw2 = spawn('node', ['index.js'], { cwd: __dirname, env: env2 });
     try {
       const base2 = `http://127.0.0.1:${gwPort + 1}`;
