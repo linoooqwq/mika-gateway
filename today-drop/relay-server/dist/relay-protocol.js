@@ -68,7 +68,7 @@ exports.BROADCAST_VIRTUAL_IP = '10.114.255.255';
 /** Game UDP port (both sides listen here in local-play mode). */
 exports.GAME_DATA_PORT = 12345;
 /** Largest UDP payload the game produces; anything bigger is dropped. */
-exports.MAX_UDP_PAYLOAD_BYTES = 76;
+exports.MAX_UDP_PAYLOAD_BYTES = 1472;
 exports.FRAME_HEADER_BYTES = 14;
 exports.MAX_FRAME_BYTES = exports.FRAME_HEADER_BYTES + exports.MAX_UDP_PAYLOAD_BYTES;
 exports.FRAME_TYPE_DATA = 0x01;

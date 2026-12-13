@@ -40,7 +40,7 @@ export const BROADCAST_VIRTUAL_IP = '10.114.255.255';
 /** Game UDP port (both sides listen here in local-play mode). */
 export const GAME_DATA_PORT = 12345;
 /** Largest UDP payload the game produces; anything bigger is dropped. */
-export const MAX_UDP_PAYLOAD_BYTES = 76;
+export const MAX_UDP_PAYLOAD_BYTES = 1472;
 
 export const FRAME_HEADER_BYTES = 14;
 export const MAX_FRAME_BYTES = FRAME_HEADER_BYTES + MAX_UDP_PAYLOAD_BYTES;
