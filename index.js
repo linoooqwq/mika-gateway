@@ -164,13 +164,15 @@ async function handleProxy(req, res, url) {
     const actualModel = att.actualModel;
     const isLastAttempt = idx === attempts.length - 1;
     let body = rawBody;
-    if (model && actualModel && actualModel !== model) {
-      try {
-        const p = JSON.parse(rawBody.toString('utf8'));
-        p.model = actualModel;
-        body = Buffer.from(JSON.stringify(p));
-      } catch {}
-    }
+    try {
+      const p = JSON.parse(rawBody.toString('utf8'));
+      let changed = false;
+      if (model && actualModel && actualModel !== model) { p.model = actualModel; changed = true; }
+      // Provider-specific body tweaks (e.g. Kado's safety_identifier).
+      const prepared = auto.prepareBody(att.provider, p);
+      if (prepared !== p) changed = true;
+      if (changed) body = Buffer.from(JSON.stringify(prepared));
+    } catch {}
     const controller = new AbortController();
     let idleTimer = null;
     const armIdleTimer = () => {

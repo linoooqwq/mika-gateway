@@ -179,6 +179,23 @@ const PROVIDERS = {
     optional: true,
     reset: null, // daily refill, reset hour unpublished
   },
+  kado: {
+    // Kado: permanent $0, no card, no paid tier. Ad-supported;
+    // commercial queries may show partner offers. Key via
+    // PROVIDER_KADO_KEY. OpenAI base https://api.kado.so/v1,
+    // model `kado` = DeepSeek-V4.1-Flash-1017 (128K, Azure-hosted).
+    // Live-tested 2026-12-13 15:52: chat 200 in ~10.6s. Quota:
+    // 1,000 req/day or 2M effective tokens/day (per
+    // safety_identifier), 60 RPM. Requires a stable, non-PII
+    // safety_identifier on every request (400 without it) — injected
+    // by prepareBody() below. Dashboard app is "Sandbox" tier showing
+    // 2,000 free requests; daily refresh behaviour unverified —
+    // failover covers a 429.
+    base: process.env.PROVIDER_KADO_BASE || 'https://api.kado.so/v1',
+    key: process.env.PROVIDER_KADO_KEY || '',
+    optional: true,
+    reset: null, // daily refill
+  },
 };
 
 // Candidate fields: provider, model (whitelist: free models only),
@@ -205,6 +222,11 @@ const DEFAULT_CHAINS = {
     // 2026-12-13 11:33 (~10s). Sits after the proven daily pool,
     // before flaky Malibu; tools/vision unverified so both false.
     { provider: 'freepi', model: 'deepseek-v4.1-flash', bucket: 'daily', priority: 55, supportsTools: false, supportsVision: false, contextWindow: 131072 },
+    // Kado `kado` (DeepSeek V4.1 Flash): permanent free, live 200
+    // 2026-12-13 15:52 (~10.6s). 1,000 req/day or 2M tokens/day —
+    // bigger daily pool than Freepi, so it sits just before it.
+    // Tools/vision unverified so both false.
+    { provider: 'kado', model: 'kado', bucket: 'daily', priority: 53, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     { provider: 'malibu', model: 'llama-3.2-3b-instruct', bucket: 'daily', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 131072 },
     { provider: 'malibu', model: 'glm-5.3-flash-uncensored', bucket: 'daily', priority: 62, supportsTools: true, supportsVision: false, contextWindow: 131072 },
     // TeleAI one-time package expiring 2027-01-05 — earliest onetime
@@ -526,10 +548,26 @@ function checkRateLimit(now = Date.now()) {
   return { ok: false, retryAfterSec: Math.ceil((1 - rateTokens) * 60000 / RATE_LIMIT_PER_MIN / 1000) };
 }
 
+// Kado requires a stable, non-PII `safety_identifier` on every request
+// (400 without it). The gateway is single-tenant, so one stable id for
+// the whole gateway: SHA-256 of a fixed string, 64 hex chars (<=128).
+// It is not a secret and not derived from any user data.
+const KADO_SAFETY_IDENTIFIER = require('crypto').createHash('sha256').update('mika-gateway').digest('hex');
+
+// Provider-specific request-body tweaks, applied in index.js before
+// forwarding. Returns a new object when something changed, else the
+// input object unchanged (so callers can tell by identity).
+function prepareBody(provider, parsed) {
+  if (provider === 'kado' && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    return { ...parsed, safety_identifier: KADO_SAFETY_IDENTIFIER };
+  }
+  return parsed;
+}
+
 module.exports = {
   PROVIDERS, CHAINS, sortCandidates, providerConfigured,
   circuitOpen, tripCircuit, clearCircuit, circuitSnapshot,
   classifyFailure, classifyNetworkError, nextResetMs,
   hasImage, autoAttempts, checkRateLimit, RATE_LIMIT_PER_MIN,
-  isDeepSeekOffPeak,
+  isDeepSeekOffPeak, prepareBody,
 };
