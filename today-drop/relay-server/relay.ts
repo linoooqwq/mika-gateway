@@ -137,6 +137,8 @@ interface Member {
   candidates: PeerEndpoint[];
   /** Latest advertise payload this member sent (lowercase hex, '' when none). */
   advHex: string;
+  /** Local-communication version this member reported (0 when none). */
+  lcVersion: number;
 }
 
 interface Room {
@@ -457,6 +459,7 @@ export class RelayServer {
       observedHost: session.remoteAddress,
       candidates: [],
       advHex: '',
+      lcVersion: message.lcVersion ?? 0,
     };
     room.members.set(host.key, host);
     this.rooms.set(room.code, room);
@@ -478,7 +481,7 @@ export class RelayServer {
     });
   }
 
-  private handleJoin(session: RelaySession, message: { roomCode: string; username: string; proof: string }): void {
+  private handleJoin(session: RelaySession, message: { roomCode: string; username: string; proof: string; lcVersion?: number }): void {
     if (session.roomCode) {
       this.fail(session, 'already_in_room', 'leave the current room first', 'JOIN');
       return;
@@ -518,6 +521,7 @@ export class RelayServer {
       existing.session = session;
       existing.lastSeenAt = now;
       existing.reservedUntil = 0;
+      existing.lcVersion = message.lcVersion ?? existing.lcVersion ?? 0;
       existing.observedHost = session.remoteAddress ?? existing.observedHost;
       session.roomCode = room.code;
       session.username = existing.username;
@@ -558,6 +562,7 @@ export class RelayServer {
       observedHost: session.remoteAddress,
       candidates: [],
       advHex: '',
+      lcVersion: message.lcVersion ?? 0,
     };
     room.members.set(member.key, member);
     session.roomCode = room.code;
@@ -1020,6 +1025,7 @@ function memberView(member: Member): RoomMemberView {
     online: member.online,
     endpoint: member.endpoint,
     advHex: member.advHex ?? '',
+    lcVersion: member.lcVersion ?? 0,
   };
 }
 

@@ -362,6 +362,9 @@ function parseClientMessage(text) {
             const challenge = readString(obj, 'challenge', 512, false);
             if (challenge !== undefined)
                 msg.challenge = challenge;
+            const lcVersion = readNumber(obj, 'lcVersion', 0, 0x7fffffff, false);
+            if (lcVersion !== undefined)
+                msg.lcVersion = Math.floor(lcVersion);
             return msg;
         }
         case 'LEAVE':

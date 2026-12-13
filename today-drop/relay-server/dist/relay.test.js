@@ -83,13 +83,14 @@ function createRoom(relay, username = 'host', password = 'pw-host', lcVersion) {
     const ok = expectMessage(transport, 'CREATE_OK');
     return { code: ok.roomCode, password, transport, session };
 }
-function joinRoom(relay, room, username, password) {
+function joinRoom(relay, room, username, password, lcVersion) {
     const { transport, session } = connect(relay);
     relay.receive(session, JSON.stringify({
         type: 'JOIN',
         roomCode: room.code,
         username,
         proof: (0, relay_protocol_1.computeProofForPassword)(password ?? room.password, session.challenge),
+        ...(lcVersion !== undefined ? { lcVersion } : {}),
     }));
     return { transport, session };
 }
@@ -527,6 +528,36 @@ function gameFrame(sourceIp, destinationIp, payload = Buffer.alloc(relay_protoco
     strict_1.default.ok(withoutVersion);
     strict_1.default.equal(withoutVersion.lcVersion, 0);
     strict_1.default.equal(withoutVersion.hostAdvHex, '');
+});
+(0, node_test_1.default)('lcVersion: JOIN with lcVersion reports it in MEMBER_JOINED and SYNC, without it reports 0', () => {
+    clock = 1_000_000;
+    const relay = makeRelay();
+    const host = createRoom(relay, 'host', 'pw-host', 8317);
+    const guest = joinRoom(relay, host, 'guest', undefined, 8317);
+    const ok = expectMessage(guest.transport, 'JOIN_OK');
+    strict_1.default.equal(ok.members.length, 2);
+    const hostInJoinOk = ok.members.find(member => member.username === 'host');
+    strict_1.default.ok(hostInJoinOk);
+    strict_1.default.equal(hostInJoinOk.lcVersion, 8317);
+    const guestInJoinOk = ok.members.find(member => member.username === 'guest');
+    strict_1.default.ok(guestInJoinOk);
+    strict_1.default.equal(guestInJoinOk.lcVersion, 8317);
+    const joined = expectMessage(host.transport, 'MEMBER_JOINED');
+    strict_1.default.equal(joined.member.username, 'guest');
+    strict_1.default.equal(joined.member.lcVersion, 8317);
+    relay.receive(host.session, JSON.stringify({ type: 'SYNC' }));
+    const sync = host.transport.messages().filter(message => message.type === 'SYNC').pop();
+    strict_1.default.ok(sync && sync.type === 'SYNC');
+    strict_1.default.equal(sync.members.length, 2);
+    strict_1.default.equal(sync.members[0].lcVersion, 8317);
+    strict_1.default.equal(sync.members[1].lcVersion, 8317);
+    // A guest that joins without lcVersion reports 0.
+    const host2 = createRoom(relay, 'host2', 'pw-host2', 8317);
+    const plain = joinRoom(relay, host2, 'guest2');
+    const ok2 = expectMessage(plain.transport, 'JOIN_OK');
+    const plainGuest = ok2.members.find(member => member.username === 'guest2');
+    strict_1.default.ok(plainGuest);
+    strict_1.default.equal(plainGuest.lcVersion, 0);
 });
 (0, node_test_1.default)('adv: host ADV shows as hostAdvHex in SCAN_RESP and advHex in SYNC; guest ADV does not touch hostAdvHex', () => {
     clock = 1_000_000;

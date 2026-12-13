@@ -225,6 +225,8 @@ export interface RoomMemberView {
   endpoint: PeerEndpoint | null;
   /** Latest advertise payload this member sent (lowercase hex, '' when none). */
   advHex: string;
+  /** Local-communication version this member reported (0 when none). */
+  lcVersion: number;
 }
 
 export interface RoomSummary {
@@ -262,6 +264,8 @@ export interface JoinMessage {
   /** sha1( sha1(password) || challenge_bytes ), 40 hex chars. */
   proof: string;
   challenge?: string;
+  /** Local-communication version of the joining game (e.g. 8317), 0 when absent. */
+  lcVersion?: number;
 }
 
 export interface LeaveMessage {
@@ -630,6 +634,8 @@ export function parseClientMessage(text: string): ClientMessage {
       };
       const challenge = readString(obj, 'challenge', 512, false);
       if (challenge !== undefined) msg.challenge = challenge;
+      const lcVersion = readNumber(obj, 'lcVersion', 0, 0x7fffffff, false);
+      if (lcVersion !== undefined) msg.lcVersion = Math.floor(lcVersion);
       return msg;
     }
     case 'LEAVE':

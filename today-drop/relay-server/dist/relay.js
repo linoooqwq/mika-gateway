@@ -301,6 +301,7 @@ class RelayServer {
             observedHost: session.remoteAddress,
             candidates: [],
             advHex: '',
+            lcVersion: message.lcVersion ?? 0,
         };
         room.members.set(host.key, host);
         this.rooms.set(room.code, room);
@@ -357,6 +358,7 @@ class RelayServer {
             existing.session = session;
             existing.lastSeenAt = now;
             existing.reservedUntil = 0;
+            existing.lcVersion = message.lcVersion ?? existing.lcVersion ?? 0;
             existing.observedHost = session.remoteAddress ?? existing.observedHost;
             session.roomCode = room.code;
             session.username = existing.username;
@@ -395,6 +397,7 @@ class RelayServer {
             observedHost: session.remoteAddress,
             candidates: [],
             advHex: '',
+            lcVersion: message.lcVersion ?? 0,
         };
         room.members.set(member.key, member);
         session.roomCode = room.code;
@@ -832,6 +835,7 @@ function memberView(member) {
         online: member.online,
         endpoint: member.endpoint,
         advHex: member.advHex ?? '',
+        lcVersion: member.lcVersion ?? 0,
     };
 }
 function roomMembers(room) {
