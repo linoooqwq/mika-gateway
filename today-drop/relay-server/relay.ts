@@ -34,6 +34,7 @@ import {
   encodeFrame,
   generateRoomCode,
   isBroadcastIp,
+  normalizeAdvHex,
   parseClientMessage,
   verifyProof,
   virtualIpAt,
@@ -134,6 +135,8 @@ interface Member {
   endpoint: PeerEndpoint | null;
   observedHost: string | null;
   candidates: PeerEndpoint[];
+  /** Latest advertise payload this member sent (lowercase hex, '' when none). */
+  advHex: string;
 }
 
 interface Room {
@@ -143,6 +146,8 @@ interface Room {
   createdAt: number;
   hostUsername: string;
   members: Map<string, Member>;
+  /** Local-communication version the host reported on CREATE (0 when none). */
+  lcVersion: number;
 }
 
 type PairMode = 'p2p' | 'relay';
@@ -395,12 +400,15 @@ export class RelayServer {
       case 'PUNCH_FAIL':
         this.handlePunchResult(session, message, false);
         return;
+      case 'ADV':
+        this.handleAdv(session, message);
+        return;
       default:
         this.fail(session, 'bad_message', 'unsupported message', 'JOIN');
     }
   }
 
-  private handleCreate(session: RelaySession, message: { username: string; passwordHash: string; challenge: string; roomName?: string }): void {
+  private handleCreate(session: RelaySession, message: { username: string; passwordHash: string; challenge: string; roomName?: string; lcVersion?: number }): void {
     if (session.roomCode) {
       this.fail(session, 'already_in_room', 'this connection already owns a seat', 'CREATE');
       return;
@@ -433,6 +441,7 @@ export class RelayServer {
       createdAt: now,
       hostUsername: message.username,
       members: new Map(),
+      lcVersion: message.lcVersion ?? 0,
     };
     const host: Member = {
       key: memberKey(message.username),
@@ -447,6 +456,7 @@ export class RelayServer {
       endpoint: null,
       observedHost: session.remoteAddress,
       candidates: [],
+      advHex: '',
     };
     room.members.set(host.key, host);
     this.rooms.set(room.code, room);
@@ -547,6 +557,7 @@ export class RelayServer {
       endpoint: null,
       observedHost: session.remoteAddress,
       candidates: [],
+      advHex: '',
     };
     room.members.set(member.key, member);
     session.roomCode = room.code;
@@ -607,6 +618,7 @@ export class RelayServer {
     for (const room of this.rooms.values()) {
       const online = [...room.members.values()].filter(m => m.online).length;
       if (online === 0) continue;
+      const host = [...room.members.values()].find(m => m.isHost);
       rooms.push({
         roomCode: room.code,
         roomName: room.name,
@@ -615,6 +627,8 @@ export class RelayServer {
         maxMembers: MAX_ROOM_MEMBERS,
         hasPassword: true,
         createdAt: room.createdAt,
+        hostAdvHex: host?.advHex ?? '',
+        lcVersion: room.lcVersion ?? 0,
       });
     }
     rooms.sort((a, b) => b.createdAt - a.createdAt);
@@ -694,6 +708,22 @@ export class RelayServer {
       candidates,
     };
     this.broadcast(room, payload, member.key);
+  }
+
+  /**
+   * Record the sender's latest advertise payload on its member record.
+   * Silently ignored when the session is not in a room or the payload is
+   * not valid advertise hex (wrong chars, odd length, too long): no reply,
+   * no failure, and the previous value (if any) is kept.
+   */
+  private handleAdv(session: RelaySession, message: { dataHex?: string }): void {
+    const room = this.roomOf(session);
+    const member = room ? this.memberOf(room, session) : undefined;
+    if (!room || !member) return;
+    if (typeof message.dataHex !== 'string') return;
+    const normalized = normalizeAdvHex(message.dataHex);
+    if (normalized === null) return;
+    member.advHex = normalized;
   }
 
   private handlePunchResult(
@@ -989,6 +1019,7 @@ function memberView(member: Member): RoomMemberView {
     isHost: member.isHost,
     online: member.online,
     endpoint: member.endpoint,
+    advHex: member.advHex ?? '',
   };
 }
 

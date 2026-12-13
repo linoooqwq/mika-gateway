@@ -64,6 +64,8 @@ export const MAX_CONTROL_MESSAGE_BYTES = 8 * 1024;
 export const MAX_ROOMS = 64;
 export const MAX_USERNAME_LENGTH = 24;
 export const MAX_ROOM_NAME_LENGTH = 32;
+/** Advertise data (LDN SetAdvertiseData payload, at most 384 bytes) as hex. */
+export const MAX_ADV_HEX_CHARS = 768;
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -221,6 +223,8 @@ export interface RoomMemberView {
   online: boolean;
   /** Public endpoint the member reported, when it has already done so. */
   endpoint: PeerEndpoint | null;
+  /** Latest advertise payload this member sent (lowercase hex, '' when none). */
+  advHex: string;
 }
 
 export interface RoomSummary {
@@ -231,6 +235,10 @@ export interface RoomSummary {
   maxMembers: number;
   hasPassword: boolean;
   createdAt: number;
+  /** Advertise payload of the room's host (lowercase hex, '' when none). */
+  hostAdvHex: string;
+  /** Local-communication version the host reported on CREATE (0 when none). */
+  lcVersion: number;
 }
 
 // ---- client -> server ----
@@ -243,6 +251,8 @@ export interface CreateMessage {
   /** Challenge echoed back so a stale CREATE frame cannot be replayed. */
   challenge: string;
   roomName?: string;
+  /** Local-communication version of the host's game (e.g. 8317), 0 when absent. */
+  lcVersion?: number;
 }
 
 export interface JoinMessage {
@@ -301,6 +311,13 @@ export interface PunchFailMessage {
   reason?: string;
 }
 
+export interface AdvMessage {
+  type: 'ADV';
+  /** Advertise payload as hex. The server validates it (hex chars, even
+   * length, at most MAX_ADV_HEX_CHARS) and silently ignores bad values. */
+  dataHex?: string;
+}
+
 export type ClientMessage =
   | CreateMessage
   | JoinMessage
@@ -311,7 +328,8 @@ export type ClientMessage =
   | SyncMessage
   | EndpointMessage
   | PunchOkMessage
-  | PunchFailMessage;
+  | PunchFailMessage
+  | AdvMessage;
 
 export type ClientMessageType = ClientMessage['type'];
 
@@ -326,6 +344,7 @@ export const CLIENT_MESSAGE_TYPES: readonly ClientMessageType[] = [
   'ENDPOINT',
   'PUNCH_OK',
   'PUNCH_FAIL',
+  'ADV',
 ];
 
 // ---- server -> client ----
@@ -533,6 +552,17 @@ export function normalizeSha1Hex(value: string): string {
   return lower;
 }
 
+/** Advertise payload as hex: even length, at most MAX_ADV_HEX_CHARS chars. */
+export function isAdvHex(value: string): boolean {
+  return value.length <= MAX_ADV_HEX_CHARS && value.length % 2 === 0 && /^[0-9a-f]*$/i.test(value);
+}
+
+/** Lowercase a valid advertise hex string, or null when it is not one. */
+export function normalizeAdvHex(value: string): string | null {
+  if (!isAdvHex(value)) return null;
+  return value.toLowerCase();
+}
+
 export function isRoomCode(value: string): boolean {
   return new RegExp(`^[A-Z0-9]{${ROOM_CODE_LENGTH}}$`).test(value);
 }
@@ -585,6 +615,8 @@ export function parseClientMessage(text: string): ClientMessage {
       };
       const roomName = readString(obj, 'roomName', MAX_ROOM_NAME_LENGTH, false);
       if (roomName !== undefined) msg.roomName = roomName.trim();
+      const lcVersion = readNumber(obj, 'lcVersion', 0, 0x7fffffff, false);
+      if (lcVersion !== undefined) msg.lcVersion = Math.floor(lcVersion);
       return msg;
     }
     case 'JOIN': {
@@ -655,6 +687,13 @@ export function parseClientMessage(text: string): ClientMessage {
       if (peerIp) msg.peerIp = peerIp;
       const reason = readString(obj, 'reason', 64, false);
       if (reason) msg.reason = reason;
+      return msg;
+    }
+    case 'ADV': {
+      // Deliberately lenient: a malformed ADV must be ignored by the
+      // handler, never answered with a failure. Only a string is kept.
+      const msg: AdvMessage = { type: 'ADV' };
+      if (typeof obj.dataHex === 'string') msg.dataHex = obj.dataHex;
       return msg;
     }
     default:

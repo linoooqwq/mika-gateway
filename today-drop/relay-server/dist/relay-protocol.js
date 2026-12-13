@@ -18,7 +18,7 @@
 //     proof = sha1( sha1(password) || challenge_bytes )
 // plus its username; the server only ever stores sha1(password).
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SERVER_MESSAGE_TYPES = exports.CLIENT_MESSAGE_TYPES = exports.RelayProtocolError = exports.MAX_ROOM_NAME_LENGTH = exports.MAX_USERNAME_LENGTH = exports.MAX_ROOMS = exports.MAX_CONTROL_MESSAGE_BYTES = exports.ROOM_CODE_ALPHABET = exports.ROOM_CODE_LENGTH = exports.CHALLENGE_TTL_MS = exports.CHALLENGE_BYTES = exports.RESERVATION_MS = exports.HEARTBEAT_TIMEOUT_MS = exports.HEARTBEAT_INTERVAL_MS = exports.FRAME_PROTOCOL_UDP = exports.FRAME_TYPE_DATA = exports.MAX_FRAME_BYTES = exports.FRAME_HEADER_BYTES = exports.MAX_UDP_PAYLOAD_BYTES = exports.GAME_DATA_PORT = exports.BROADCAST_VIRTUAL_IP = exports.HOST_VIRTUAL_IP = exports.MAX_ROOM_MEMBERS = exports.VIRTUAL_IP_MAX_INDEX = exports.VIRTUAL_IP_MIN_INDEX = exports.VIRTUAL_SUBNET_PREFIX = exports.NX2A_LAN_PATH = void 0;
+exports.SERVER_MESSAGE_TYPES = exports.CLIENT_MESSAGE_TYPES = exports.RelayProtocolError = exports.MAX_ADV_HEX_CHARS = exports.MAX_ROOM_NAME_LENGTH = exports.MAX_USERNAME_LENGTH = exports.MAX_ROOMS = exports.MAX_CONTROL_MESSAGE_BYTES = exports.ROOM_CODE_ALPHABET = exports.ROOM_CODE_LENGTH = exports.CHALLENGE_TTL_MS = exports.CHALLENGE_BYTES = exports.RESERVATION_MS = exports.HEARTBEAT_TIMEOUT_MS = exports.HEARTBEAT_INTERVAL_MS = exports.FRAME_PROTOCOL_UDP = exports.FRAME_TYPE_DATA = exports.MAX_FRAME_BYTES = exports.FRAME_HEADER_BYTES = exports.MAX_UDP_PAYLOAD_BYTES = exports.GAME_DATA_PORT = exports.BROADCAST_VIRTUAL_IP = exports.HOST_VIRTUAL_IP = exports.MAX_ROOM_MEMBERS = exports.VIRTUAL_IP_MAX_INDEX = exports.VIRTUAL_IP_MIN_INDEX = exports.VIRTUAL_SUBNET_PREFIX = exports.NX2A_LAN_PATH = void 0;
 exports.parseIpv4 = parseIpv4;
 exports.ipv4ToBuffer = ipv4ToBuffer;
 exports.bufferToIpv4 = bufferToIpv4;
@@ -34,6 +34,8 @@ exports.serializeMessage = serializeMessage;
 exports.normalizeUsername = normalizeUsername;
 exports.isSha1Hex = isSha1Hex;
 exports.normalizeSha1Hex = normalizeSha1Hex;
+exports.isAdvHex = isAdvHex;
+exports.normalizeAdvHex = normalizeAdvHex;
 exports.isRoomCode = isRoomCode;
 exports.normalizeRoomCode = normalizeRoomCode;
 exports.parsePeerEndpoint = parsePeerEndpoint;
@@ -85,6 +87,8 @@ exports.MAX_CONTROL_MESSAGE_BYTES = 8 * 1024;
 exports.MAX_ROOMS = 64;
 exports.MAX_USERNAME_LENGTH = 24;
 exports.MAX_ROOM_NAME_LENGTH = 32;
+/** Advertise data (LDN SetAdvertiseData payload, at most 384 bytes) as hex. */
+exports.MAX_ADV_HEX_CHARS = 768;
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -206,6 +210,7 @@ exports.CLIENT_MESSAGE_TYPES = [
     'ENDPOINT',
     'PUNCH_OK',
     'PUNCH_FAIL',
+    'ADV',
 ];
 exports.SERVER_MESSAGE_TYPES = [
     'CHALLENGE',
@@ -274,6 +279,16 @@ function normalizeSha1Hex(value) {
         throw new RelayProtocolError('bad_hash', 'expected 40 hex characters');
     return lower;
 }
+/** Advertise payload as hex: even length, at most MAX_ADV_HEX_CHARS chars. */
+function isAdvHex(value) {
+    return value.length <= exports.MAX_ADV_HEX_CHARS && value.length % 2 === 0 && /^[0-9a-f]*$/i.test(value);
+}
+/** Lowercase a valid advertise hex string, or null when it is not one. */
+function normalizeAdvHex(value) {
+    if (!isAdvHex(value))
+        return null;
+    return value.toLowerCase();
+}
 function isRoomCode(value) {
     return new RegExp(`^[A-Z0-9]{${exports.ROOM_CODE_LENGTH}}$`).test(value);
 }
@@ -329,6 +344,9 @@ function parseClientMessage(text) {
             const roomName = readString(obj, 'roomName', exports.MAX_ROOM_NAME_LENGTH, false);
             if (roomName !== undefined)
                 msg.roomName = roomName.trim();
+            const lcVersion = readNumber(obj, 'lcVersion', 0, 0x7fffffff, false);
+            if (lcVersion !== undefined)
+                msg.lcVersion = Math.floor(lcVersion);
             return msg;
         }
         case 'JOIN': {
@@ -412,6 +430,14 @@ function parseClientMessage(text) {
             const reason = readString(obj, 'reason', 64, false);
             if (reason)
                 msg.reason = reason;
+            return msg;
+        }
+        case 'ADV': {
+            // Deliberately lenient: a malformed ADV must be ignored by the
+            // handler, never answered with a failure. Only a string is kept.
+            const msg = { type: 'ADV' };
+            if (typeof obj.dataHex === 'string')
+                msg.dataHex = obj.dataHex;
             return msg;
         }
         default:

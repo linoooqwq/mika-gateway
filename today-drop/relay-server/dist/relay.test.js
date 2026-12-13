@@ -70,7 +70,7 @@ function expectMessage(transport, type) {
     strict_1.default.ok(found, `expected a ${type} message, wire log was: ${transport.texts.join(' | ')}`);
     return found;
 }
-function createRoom(relay, username = 'host', password = 'pw-host') {
+function createRoom(relay, username = 'host', password = 'pw-host', lcVersion) {
     const { transport, session } = connect(relay);
     relay.receive(session, JSON.stringify({
         type: 'CREATE',
@@ -78,6 +78,7 @@ function createRoom(relay, username = 'host', password = 'pw-host') {
         passwordHash: (0, relay_protocol_1.hashPassword)(password),
         challenge: session.challenge,
         roomName: 'EXE test room',
+        ...(lcVersion !== undefined ? { lcVersion } : {}),
     }));
     const ok = expectMessage(transport, 'CREATE_OK');
     return { code: ok.roomCode, password, transport, session };
@@ -505,4 +506,98 @@ function gameFrame(sourceIp, destinationIp, payload = Buffer.alloc(relay_protoco
     strict_1.default.equal(expectMessage(transport, 'JOIN_FAIL').code, 'not_in_room');
     relay.receive(session, JSON.stringify({ type: 'CONNECT', targetIp: '10.114.0.1' }));
     strict_1.default.equal(transport.messages().filter(message => message.type === 'JOIN_FAIL').length, 2);
+});
+// ---------------------------------------------------------------------------
+// Advertise data + version passthrough
+// ---------------------------------------------------------------------------
+(0, node_test_1.default)('adv: CREATE with lcVersion reports it in SCAN_RESP, without it reports 0', () => {
+    clock = 1_000_000;
+    const relay = makeRelay();
+    const host = createRoom(relay, 'host', 'pw-host', 8317);
+    const plain = createRoom(relay, 'host2', 'pw-host2');
+    const lurker = connect(relay);
+    relay.receive(lurker.session, JSON.stringify({ type: 'SCAN' }));
+    const scan = expectMessage(lurker.transport, 'SCAN_RESP');
+    strict_1.default.equal(scan.rooms.length, 2);
+    const withVersion = scan.rooms.find(room => room.roomCode === host.code);
+    strict_1.default.ok(withVersion);
+    strict_1.default.equal(withVersion.lcVersion, 8317);
+    strict_1.default.equal(withVersion.hostAdvHex, '');
+    const withoutVersion = scan.rooms.find(room => room.roomCode === plain.code);
+    strict_1.default.ok(withoutVersion);
+    strict_1.default.equal(withoutVersion.lcVersion, 0);
+    strict_1.default.equal(withoutVersion.hostAdvHex, '');
+});
+(0, node_test_1.default)('adv: host ADV shows as hostAdvHex in SCAN_RESP and advHex in SYNC; guest ADV does not touch hostAdvHex', () => {
+    clock = 1_000_000;
+    const relay = makeRelay();
+    const host = createRoom(relay, 'host', 'pw-host', 8317);
+    const guest = joinRoom(relay, host, 'guest');
+    expectMessage(guest.transport, 'JOIN_OK');
+    const hostAdv = 'ab'.repeat(372); // 372-byte advertise payload as hex
+    const guestAdv = 'cd'.repeat(372);
+    relay.receive(host.session, JSON.stringify({ type: 'ADV', dataHex: hostAdv }));
+    const lurker = connect(relay);
+    relay.receive(lurker.session, JSON.stringify({ type: 'SCAN' }));
+    let scan = expectMessage(lurker.transport, 'SCAN_RESP');
+    strict_1.default.equal(scan.rooms.length, 1);
+    strict_1.default.equal(scan.rooms[0].hostAdvHex, hostAdv);
+    strict_1.default.equal(scan.rooms[0].lcVersion, 8317);
+    relay.receive(host.session, JSON.stringify({ type: 'SYNC' }));
+    let sync = host.transport.messages().filter(message => message.type === 'SYNC').pop();
+    strict_1.default.ok(sync && sync.type === 'SYNC');
+    strict_1.default.equal(sync.members.length, 2);
+    strict_1.default.equal(sync.members[0].username, 'host');
+    strict_1.default.equal(sync.members[0].advHex, hostAdv);
+    strict_1.default.equal(sync.members[1].username, 'guest');
+    strict_1.default.equal(sync.members[1].advHex, '');
+    // The guest's own ADV lands on the guest's member record, never the host's.
+    relay.receive(guest.session, JSON.stringify({ type: 'ADV', dataHex: guestAdv }));
+    relay.receive(lurker.session, JSON.stringify({ type: 'SCAN' }));
+    scan = expectMessage(lurker.transport, 'SCAN_RESP');
+    strict_1.default.equal(scan.rooms[0].hostAdvHex, hostAdv, 'guest ADV must not change hostAdvHex');
+    relay.receive(guest.session, JSON.stringify({ type: 'SYNC' }));
+    sync = guest.transport.messages().filter(message => message.type === 'SYNC').pop();
+    strict_1.default.ok(sync && sync.type === 'SYNC');
+    strict_1.default.equal(sync.members[0].advHex, hostAdv);
+    strict_1.default.equal(sync.members[1].advHex, guestAdv);
+    // Uppercase hex is accepted and stored lowercase.
+    relay.receive(host.session, JSON.stringify({ type: 'ADV', dataHex: 'AB'.repeat(10) }));
+    relay.receive(host.session, JSON.stringify({ type: 'SYNC' }));
+    sync = host.transport.messages().filter(message => message.type === 'SYNC').pop();
+    strict_1.default.ok(sync && sync.type === 'SYNC');
+    strict_1.default.equal(sync.members[0].advHex, 'ab'.repeat(10));
+});
+(0, node_test_1.default)('adv: invalid ADV messages are ignored silently, no failure reply, no crash', () => {
+    clock = 1_000_000;
+    const relay = makeRelay();
+    const host = createRoom(relay);
+    const guest = joinRoom(relay, host, 'guest');
+    expectMessage(guest.transport, 'JOIN_OK');
+    const failsBefore = host.transport.messages().filter(message => message.type === 'JOIN_FAIL').length;
+    // Odd length, non-hex chars, over the 768-char cap, wrong type, missing field.
+    const invalid = [
+        JSON.stringify({ type: 'ADV', dataHex: 'abc' }),
+        JSON.stringify({ type: 'ADV', dataHex: 'zz'.repeat(10) }),
+        JSON.stringify({ type: 'ADV', dataHex: 'ab'.repeat(400) }),
+        JSON.stringify({ type: 'ADV', dataHex: 12345 }),
+        JSON.stringify({ type: 'ADV' }),
+    ];
+    for (const raw of invalid)
+        relay.receive(host.session, raw);
+    strict_1.default.equal(host.transport.messages().filter(message => message.type === 'JOIN_FAIL').length, failsBefore, 'invalid ADV must not produce a failure reply');
+    // ADV from a socket outside any room is ignored the same way.
+    const lurker = connect(relay);
+    relay.receive(lurker.session, JSON.stringify({ type: 'ADV', dataHex: 'ab'.repeat(10) }));
+    strict_1.default.equal(lurker.transport.messages().filter(message => message.type === 'JOIN_FAIL').length, 0);
+    // Nothing stuck: the room still reports no host advertise data.
+    relay.receive(lurker.session, JSON.stringify({ type: 'SCAN' }));
+    const scan = expectMessage(lurker.transport, 'SCAN_RESP');
+    strict_1.default.equal(scan.rooms[0].hostAdvHex, '');
+    // And a valid ADV afterwards still lands.
+    const good = 'ab'.repeat(372);
+    relay.receive(host.session, JSON.stringify({ type: 'ADV', dataHex: good }));
+    relay.receive(lurker.session, JSON.stringify({ type: 'SCAN' }));
+    const scan2 = expectMessage(lurker.transport, 'SCAN_RESP');
+    strict_1.default.equal(scan2.rooms[0].hostAdvHex, good);
 });

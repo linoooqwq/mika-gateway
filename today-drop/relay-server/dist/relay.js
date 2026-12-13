@@ -247,6 +247,9 @@ class RelayServer {
             case 'PUNCH_FAIL':
                 this.handlePunchResult(session, message, false);
                 return;
+            case 'ADV':
+                this.handleAdv(session, message);
+                return;
             default:
                 this.fail(session, 'bad_message', 'unsupported message', 'JOIN');
         }
@@ -282,6 +285,7 @@ class RelayServer {
             createdAt: now,
             hostUsername: message.username,
             members: new Map(),
+            lcVersion: message.lcVersion ?? 0,
         };
         const host = {
             key: memberKey(message.username),
@@ -296,6 +300,7 @@ class RelayServer {
             endpoint: null,
             observedHost: session.remoteAddress,
             candidates: [],
+            advHex: '',
         };
         room.members.set(host.key, host);
         this.rooms.set(room.code, room);
@@ -389,6 +394,7 @@ class RelayServer {
             endpoint: null,
             observedHost: session.remoteAddress,
             candidates: [],
+            advHex: '',
         };
         room.members.set(member.key, member);
         session.roomCode = room.code;
@@ -448,6 +454,7 @@ class RelayServer {
             const online = [...room.members.values()].filter(m => m.online).length;
             if (online === 0)
                 continue;
+            const host = [...room.members.values()].find(m => m.isHost);
             rooms.push({
                 roomCode: room.code,
                 roomName: room.name,
@@ -456,6 +463,8 @@ class RelayServer {
                 maxMembers: relay_protocol_1.MAX_ROOM_MEMBERS,
                 hasPassword: true,
                 createdAt: room.createdAt,
+                hostAdvHex: host?.advHex ?? '',
+                lcVersion: room.lcVersion ?? 0,
             });
         }
         rooms.sort((a, b) => b.createdAt - a.createdAt);
@@ -532,6 +541,24 @@ class RelayServer {
             candidates,
         };
         this.broadcast(room, payload, member.key);
+    }
+    /**
+     * Record the sender's latest advertise payload on its member record.
+     * Silently ignored when the session is not in a room or the payload is
+     * not valid advertise hex (wrong chars, odd length, too long): no reply,
+     * no failure, and the previous value (if any) is kept.
+     */
+    handleAdv(session, message) {
+        const room = this.roomOf(session);
+        const member = room ? this.memberOf(room, session) : undefined;
+        if (!room || !member)
+            return;
+        if (typeof message.dataHex !== 'string')
+            return;
+        const normalized = (0, relay_protocol_1.normalizeAdvHex)(message.dataHex);
+        if (normalized === null)
+            return;
+        member.advHex = normalized;
     }
     handlePunchResult(session, message, ok) {
         const room = this.roomOf(session);
@@ -804,6 +831,7 @@ function memberView(member) {
         isHost: member.isHost,
         online: member.online,
         endpoint: member.endpoint,
+        advHex: member.advHex ?? '',
     };
 }
 function roomMembers(room) {

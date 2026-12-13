@@ -56,17 +56,22 @@ client                                   server
 
 ### 2. 控制消息（全部 JSON 文本帧）
 
-客户端 → 服务器：`JOIN` `CREATE` `LEAVE` `HEARTBEAT` `SCAN` `CONNECT` `SYNC`
+客户端 → 服务器：`JOIN` `CREATE` `LEAVE` `HEARTBEAT` `SCAN` `CONNECT` `SYNC` `ADV`
 
 | 消息 | 关键字段 |
 | --- | --- |
-| `CREATE` | `username` `passwordHash` `challenge` `roomName?` |
+| `CREATE` | `username` `passwordHash` `challenge` `roomName?` `lcVersion?` |
 | `JOIN` | `roomCode` `username` `proof` `challenge?` |
 | `LEAVE` | — |
 | `HEARTBEAT` | `seq` `sentAt?` |
 | `SCAN` | — |
 | `CONNECT` | `targetIp` 或 `targetUsername` |
 | `SYNC` | `lastSeq?` |
+| `ADV` | `dataHex`：本机最新广告数据（小写 hex，偶数长度，≤768 字符）；非法值直接忽略，不回包 |
+
+- `CREATE` 的 `lcVersion` 是房主游戏的本地联机版本号（没有就是 0）；`SCAN_RESP` 的每间房会带
+  `lcVersion` 和房主的 `hostAdvHex`，`SYNC` / `CREATE_OK` / `JOIN_OK` 的每位成员带 `advHex`
+  （没有就是 `""`）。广告数据只透传、不校验内容，客户端拿它还原对方的 `ldn_info`。
 
 服务器 → 客户端：`CHALLENGE`（握手）、`CREATE_OK` `JOIN_OK` `JOIN_FAIL` `MEMBER_JOINED`
 `MEMBER_LEFT` `SCAN_RESP` `CONNECT_OK` `SYNC`、心跳回执 `HEARTBEAT`。
