@@ -355,6 +355,9 @@ function parseClientMessage(text) {
             const randomHex = readString(obj, 'randomHex', 32, false);
             if (randomHex !== undefined && isRandomHex(randomHex.toLowerCase()))
                 msg.randomHex = randomHex.toLowerCase();
+            const sessionHex = readString(obj, 'sessionHex', 32, false);
+            if (sessionHex !== undefined && isRandomHex(sessionHex.toLowerCase()))
+                msg.sessionHex = sessionHex.toLowerCase();
             return msg;
         }
         case 'JOIN': {

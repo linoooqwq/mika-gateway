@@ -287,6 +287,7 @@ class RelayServer {
             members: new Map(),
             lcVersion: message.lcVersion ?? 0,
             randomHex: message.randomHex ?? '',
+            sessionHex: message.sessionHex ?? '',
         };
         const host = {
             key: memberKey(message.username),
@@ -374,6 +375,8 @@ class RelayServer {
                 heartbeatIntervalMs: this.heartbeatIntervalMs,
                 reservationMs: this.reservationMs,
                 members: roomMembers(room),
+                randomHex: room.randomHex ?? '',
+                sessionHex: room.sessionHex ?? '',
             });
             this.broadcast(room, { type: 'MEMBER_JOINED', member: memberView(existing), resumed: true }, existing.key);
             this.log('info', `nx2a-lan: ${existing.username} resumed seat ${existing.virtualIp} in ${room.code}`);
@@ -414,6 +417,8 @@ class RelayServer {
             heartbeatIntervalMs: this.heartbeatIntervalMs,
             reservationMs: this.reservationMs,
             members: roomMembers(room),
+            randomHex: room.randomHex ?? '',
+            sessionHex: room.sessionHex ?? '',
         });
         this.broadcast(room, { type: 'MEMBER_JOINED', member: memberView(member) }, member.key);
         this.log('info', `nx2a-lan: ${member.username} joined ${room.code} as ${member.virtualIp}`);
@@ -470,6 +475,7 @@ class RelayServer {
                 hostAdvHex: host?.advHex ?? '',
                 lcVersion: room.lcVersion ?? 0,
                 randomHex: room.randomHex ?? '',
+                sessionHex: room.sessionHex ?? '',
             });
         }
         rooms.sort((a, b) => b.createdAt - a.createdAt);
@@ -526,6 +532,7 @@ class RelayServer {
             members: roomMembers(room),
             serverTime: this.now(),
             randomHex: room.randomHex ?? '',
+            sessionHex: room.sessionHex ?? '',
         });
     }
     handleEndpoint(session, endpoint, candidates) {

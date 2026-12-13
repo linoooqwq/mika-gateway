@@ -119,7 +119,7 @@ interface RoomHandle {
   session: RelaySession;
 }
 
-function createRoom(relay: RelayServer, username = 'host', password = 'pw-host', lcVersion?: number, randomHex?: string): RoomHandle {
+function createRoom(relay: RelayServer, username = 'host', password = 'pw-host', lcVersion?: number, randomHex?: string, sessionHex?: string): RoomHandle {
   const { transport, session } = connect(relay);
   relay.receive(
     session,
@@ -131,6 +131,7 @@ function createRoom(relay: RelayServer, username = 'host', password = 'pw-host',
       roomName: 'EXE test room',
       ...(lcVersion !== undefined ? { lcVersion } : {}),
       ...(randomHex !== undefined ? { randomHex } : {}),
+      ...(sessionHex !== undefined ? { sessionHex } : {}),
     }),
   );
   const ok = expectMessage(transport, 'CREATE_OK');
@@ -696,6 +697,50 @@ test('random: CREATE with randomHex reports it in SCAN_RESP and SYNC, without it
   const badRoom = scan2.rooms.find(room => room.roomCode === bad.code);
   assert.ok(badRoom);
   assert.equal(badRoom.randomHex, '');
+});
+
+test('session: CREATE with sessionHex reports it in SCAN_RESP, SYNC and JOIN_OK, without it reports empty', () => {
+  clock = 1_000_000;
+  const relay = makeRelay();
+  const randomHex = '0123456789abcdef0123456789abcdef';
+  const sessionHex = 'fedcba9876543210fedcba9876543210';
+  const host = createRoom(relay, 'host', 'pw-host', 8317, randomHex, sessionHex);
+  const plain = createRoom(relay, 'host2', 'pw-host2');
+
+  const lurker = connect(relay);
+  relay.receive(lurker.session, JSON.stringify({ type: 'SCAN' }));
+  const scan = expectMessage(lurker.transport, 'SCAN_RESP');
+  assert.equal(scan.rooms.length, 2);
+
+  const withSession = scan.rooms.find(room => room.roomCode === host.code);
+  assert.ok(withSession);
+  assert.equal(withSession.sessionHex, sessionHex);
+  assert.equal(withSession.randomHex, randomHex);
+
+  const withoutSession = scan.rooms.find(room => room.roomCode === plain.code);
+  assert.ok(withoutSession);
+  assert.equal(withoutSession.sessionHex, '');
+  assert.equal(withoutSession.randomHex, '');
+
+  relay.receive(host.session, JSON.stringify({ type: 'SYNC' }));
+  const sync = host.transport.messages().filter(message => message.type === 'SYNC').pop();
+  assert.ok(sync && sync.type === 'SYNC');
+  assert.equal(sync.sessionHex, sessionHex);
+
+  // JOIN_OK carries both values, so a guest learns the host session on join.
+  const guest = joinRoom(relay, host, 'guest', 'pw-host', 8317);
+  const joinOk = expectMessage(guest.transport, 'JOIN_OK');
+  assert.equal(joinOk.sessionHex, sessionHex);
+  assert.equal(joinOk.randomHex, randomHex);
+
+  // A malformed sessionHex is ignored, not a failure.
+  const bad = createRoom(relay, 'host3', 'pw-host3', 8317, randomHex, 'not-hex');
+  relay.receive(lurker.session, JSON.stringify({ type: 'SCAN' }));
+  const scan2 = expectMessage(lurker.transport, 'SCAN_RESP');
+  const badRoom = scan2.rooms.find(room => room.roomCode === bad.code);
+  assert.ok(badRoom);
+  assert.equal(badRoom.sessionHex, '');
+  assert.equal(badRoom.randomHex, randomHex);
 });
 
 test('adv: CREATE with lcVersion reports it in SCAN_RESP, without it reports 0', () => {

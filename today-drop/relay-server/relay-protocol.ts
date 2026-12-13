@@ -243,6 +243,8 @@ export interface RoomSummary {
   lcVersion: number;
   /** LDN random bytes the host reported on CREATE (32 lowercase hex chars, '' when none). The game's session keys come from these 16 bytes. */
   randomHex: string;
+  /** LDN session ID the host reported on CREATE (32 lowercase hex chars, '' when none). The guest must adopt the host's session verbatim. */
+  sessionHex: string;
 }
 
 // ---- client -> server ----
@@ -259,6 +261,8 @@ export interface CreateMessage {
   lcVersion?: number;
   /** LDN random bytes of the host's network (16 bytes as 32 lowercase hex chars), '' when absent. */
   randomHex?: string;
+  /** LDN session ID of the host's network (16 bytes as 32 lowercase hex chars), '' when absent. The guest's NetworkInfo must carry the host's session, not the room code. */
+  sessionHex?: string;
 }
 
 export interface JoinMessage {
@@ -410,6 +414,10 @@ export interface JoinOkMessage {
   heartbeatIntervalMs: number;
   reservationMs: number;
   members: RoomMemberView[];
+  /** LDN random bytes of the room's host network (32 lowercase hex chars, '' when none). */
+  randomHex: string;
+  /** LDN session ID of the room's host network (32 lowercase hex chars, '' when none). */
+  sessionHex: string;
 }
 
 export interface MemberJoinedMessage {
@@ -458,6 +466,8 @@ export interface SyncStateMessage {
   serverTime: number;
   /** LDN random bytes of the room's host network (32 lowercase hex chars, '' when none). */
   randomHex: string;
+  /** LDN session ID of the room's host network (32 lowercase hex chars, '' when none). */
+  sessionHex: string;
 }
 
 export interface PeerEndpointMessage {
@@ -634,6 +644,8 @@ export function parseClientMessage(text: string): ClientMessage {
       if (lcVersion !== undefined) msg.lcVersion = Math.floor(lcVersion);
       const randomHex = readString(obj, 'randomHex', 32, false);
       if (randomHex !== undefined && isRandomHex(randomHex.toLowerCase())) msg.randomHex = randomHex.toLowerCase();
+      const sessionHex = readString(obj, 'sessionHex', 32, false);
+      if (sessionHex !== undefined && isRandomHex(sessionHex.toLowerCase())) msg.sessionHex = sessionHex.toLowerCase();
       return msg;
     }
     case 'JOIN': {
