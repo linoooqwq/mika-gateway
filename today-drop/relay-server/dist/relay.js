@@ -286,6 +286,7 @@ class RelayServer {
             hostUsername: message.username,
             members: new Map(),
             lcVersion: message.lcVersion ?? 0,
+            randomHex: message.randomHex ?? '',
         };
         const host = {
             key: memberKey(message.username),
@@ -468,6 +469,7 @@ class RelayServer {
                 createdAt: room.createdAt,
                 hostAdvHex: host?.advHex ?? '',
                 lcVersion: room.lcVersion ?? 0,
+                randomHex: room.randomHex ?? '',
             });
         }
         rooms.sort((a, b) => b.createdAt - a.createdAt);
@@ -523,6 +525,7 @@ class RelayServer {
             reservationMs: this.reservationMs,
             members: roomMembers(room),
             serverTime: this.now(),
+            randomHex: room.randomHex ?? '',
         });
     }
     handleEndpoint(session, endpoint, candidates) {

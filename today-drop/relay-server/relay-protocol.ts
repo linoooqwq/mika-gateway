@@ -241,6 +241,8 @@ export interface RoomSummary {
   hostAdvHex: string;
   /** Local-communication version the host reported on CREATE (0 when none). */
   lcVersion: number;
+  /** LDN random bytes the host reported on CREATE (32 lowercase hex chars, '' when none). The game's session keys come from these 16 bytes. */
+  randomHex: string;
 }
 
 // ---- client -> server ----
@@ -255,6 +257,8 @@ export interface CreateMessage {
   roomName?: string;
   /** Local-communication version of the host's game (e.g. 8317), 0 when absent. */
   lcVersion?: number;
+  /** LDN random bytes of the host's network (16 bytes as 32 lowercase hex chars), '' when absent. */
+  randomHex?: string;
 }
 
 export interface JoinMessage {
@@ -452,6 +456,8 @@ export interface SyncStateMessage {
   reservationMs: number;
   members: RoomMemberView[];
   serverTime: number;
+  /** LDN random bytes of the room's host network (32 lowercase hex chars, '' when none). */
+  randomHex: string;
 }
 
 export interface PeerEndpointMessage {
@@ -561,6 +567,11 @@ export function isAdvHex(value: string): boolean {
   return value.length <= MAX_ADV_HEX_CHARS && value.length % 2 === 0 && /^[0-9a-f]*$/i.test(value);
 }
 
+/** LDN random bytes as hex: exactly 32 lowercase hex chars (16 bytes). */
+export function isRandomHex(value: string): boolean {
+  return /^[0-9a-f]{32}$/.test(value);
+}
+
 /** Lowercase a valid advertise hex string, or null when it is not one. */
 export function normalizeAdvHex(value: string): string | null {
   if (!isAdvHex(value)) return null;
@@ -621,6 +632,8 @@ export function parseClientMessage(text: string): ClientMessage {
       if (roomName !== undefined) msg.roomName = roomName.trim();
       const lcVersion = readNumber(obj, 'lcVersion', 0, 0x7fffffff, false);
       if (lcVersion !== undefined) msg.lcVersion = Math.floor(lcVersion);
+      const randomHex = readString(obj, 'randomHex', 32, false);
+      if (randomHex !== undefined && isRandomHex(randomHex.toLowerCase())) msg.randomHex = randomHex.toLowerCase();
       return msg;
     }
     case 'JOIN': {

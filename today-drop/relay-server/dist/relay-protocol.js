@@ -35,6 +35,7 @@ exports.normalizeUsername = normalizeUsername;
 exports.isSha1Hex = isSha1Hex;
 exports.normalizeSha1Hex = normalizeSha1Hex;
 exports.isAdvHex = isAdvHex;
+exports.isRandomHex = isRandomHex;
 exports.normalizeAdvHex = normalizeAdvHex;
 exports.isRoomCode = isRoomCode;
 exports.normalizeRoomCode = normalizeRoomCode;
@@ -283,6 +284,10 @@ function normalizeSha1Hex(value) {
 function isAdvHex(value) {
     return value.length <= exports.MAX_ADV_HEX_CHARS && value.length % 2 === 0 && /^[0-9a-f]*$/i.test(value);
 }
+/** LDN random bytes as hex: exactly 32 lowercase hex chars (16 bytes). */
+function isRandomHex(value) {
+    return /^[0-9a-f]{32}$/.test(value);
+}
 /** Lowercase a valid advertise hex string, or null when it is not one. */
 function normalizeAdvHex(value) {
     if (!isAdvHex(value))
@@ -347,6 +352,9 @@ function parseClientMessage(text) {
             const lcVersion = readNumber(obj, 'lcVersion', 0, 0x7fffffff, false);
             if (lcVersion !== undefined)
                 msg.lcVersion = Math.floor(lcVersion);
+            const randomHex = readString(obj, 'randomHex', 32, false);
+            if (randomHex !== undefined && isRandomHex(randomHex.toLowerCase()))
+                msg.randomHex = randomHex.toLowerCase();
             return msg;
         }
         case 'JOIN': {

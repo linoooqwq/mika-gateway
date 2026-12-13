@@ -150,6 +150,8 @@ interface Room {
   members: Map<string, Member>;
   /** Local-communication version the host reported on CREATE (0 when none). */
   lcVersion: number;
+  /** LDN random bytes the host reported on CREATE (32 lowercase hex chars, '' when none). */
+  randomHex: string;
 }
 
 type PairMode = 'p2p' | 'relay';
@@ -410,7 +412,7 @@ export class RelayServer {
     }
   }
 
-  private handleCreate(session: RelaySession, message: { username: string; passwordHash: string; challenge: string; roomName?: string; lcVersion?: number }): void {
+  private handleCreate(session: RelaySession, message: { username: string; passwordHash: string; challenge: string; roomName?: string; lcVersion?: number; randomHex?: string }): void {
     if (session.roomCode) {
       this.fail(session, 'already_in_room', 'this connection already owns a seat', 'CREATE');
       return;
@@ -444,6 +446,7 @@ export class RelayServer {
       hostUsername: message.username,
       members: new Map(),
       lcVersion: message.lcVersion ?? 0,
+      randomHex: message.randomHex ?? '',
     };
     const host: Member = {
       key: memberKey(message.username),
@@ -634,6 +637,7 @@ export class RelayServer {
         createdAt: room.createdAt,
         hostAdvHex: host?.advHex ?? '',
         lcVersion: room.lcVersion ?? 0,
+        randomHex: room.randomHex ?? '',
       });
     }
     rooms.sort((a, b) => b.createdAt - a.createdAt);
@@ -691,6 +695,7 @@ export class RelayServer {
       reservationMs: this.reservationMs,
       members: roomMembers(room),
       serverTime: this.now(),
+      randomHex: room.randomHex ?? '',
     });
   }
 
