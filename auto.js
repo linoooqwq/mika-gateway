@@ -162,6 +162,23 @@ const PROVIDERS = {
     optional: true,
     reset: null, // topped-up balance does not expire
   },
+  freepi: {
+    // Freepi: free AI coding assistant, ad-supported, no card. One API
+    // key per account, personal use. Key via PROVIDER_FREEPI_KEY.
+    // OpenAI base https://inference.freepi.ai/v1 (Anthropic form is
+    // https://inference.freepi.ai). Live-tested 2026-12-13 11:33:
+    // deepseek-v4.1-flash chat 200 in ~10s, no ads_required 403.
+    // Daily free allowance refills daily (amount + reset hour
+    // unpublished). Only the verified model is wired; other Freepi
+    // models (GLM 5.3 Flash, Kimi K3.1 Pro, Qwen 3.7 Flash, Hy4
+    // Flash, MiMo V2.6 Flash) stay out until each is verified live.
+    // Tool/vision support unverified, so both stay false. Context
+    // 128K is assumed (flash class), unverified.
+    base: process.env.PROVIDER_FREEPI_BASE || 'https://inference.freepi.ai/v1',
+    key: process.env.PROVIDER_FREEPI_KEY || '',
+    optional: true,
+    reset: null, // daily refill, reset hour unpublished
+  },
 };
 
 // Candidate fields: provider, model (whitelist: free models only),
@@ -184,6 +201,10 @@ const DEFAULT_CHAINS = {
     { provider: 'openrouter', model: 'openrouter/free', bucket: 'daily', priority: 40, supportsTools: false, supportsVision: false, contextWindow: 262144 },
     { provider: 'howtofix', model: 'qwen3.7-max', bucket: 'daily', priority: 45, supportsTools: true, supportsVision: false, contextWindow: 262144 },
     { provider: 'openrouter', model: 'meta/muse-ember-1.1:free', bucket: 'daily', priority: 50, supportsTools: false, supportsVision: true, contextWindow: 1048576 },
+    // Freepi deepseek-v4.1-flash: free daily allowance, live 200
+    // 2026-12-13 11:33 (~10s). Sits after the proven daily pool,
+    // before flaky Malibu; tools/vision unverified so both false.
+    { provider: 'freepi', model: 'deepseek-v4.1-flash', bucket: 'daily', priority: 55, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     { provider: 'malibu', model: 'llama-3.2-3b-instruct', bucket: 'daily', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 131072 },
     { provider: 'malibu', model: 'glm-5.3-flash-uncensored', bucket: 'daily', priority: 62, supportsTools: true, supportsVision: false, contextWindow: 131072 },
     // TeleAI one-time package expiring 2027-01-05 — earliest onetime
