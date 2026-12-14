@@ -238,6 +238,24 @@ const PROVIDERS = {
     optional: true,
     reset: null, // one-time 10亿 Token gift, 31-day expiry, no refill
   },
+  tokenrouter: {
+    // TokenRouter (tokenrouter.com, PaleBlueDot AI): unified gateway,
+    // OpenAI base https://api.tokenrouter.com/v1. Free plan needs no
+    // card: 1,000 gateway requests/month, 2 providers. Key via
+    // PROVIDER_TOKENROUTER_KEY (Console -> API Keys).
+    // Live-tested 2026-12-15 from the VM: deepseek-v4.1-flash-1017-free
+    // chat 200 in ~8.9s, tool-call probe 200 in ~7.2s with a proper
+    // tool_call; the model emits reasoning_content (gateway strips it
+    // from assistant messages), so keep max_tokens generous. Only the
+    // deepseek free model is wired; z-ai/glm-5.3-flash-free is $0 on
+    // the model page but answers 403 insufficient_user_quota at $0
+    // balance (needs a top-up first) — NOT wired, user rule: no
+    // payment without explicit approval.
+    base: process.env.PROVIDER_TOKENROUTER_BASE || 'https://api.tokenrouter.com/v1',
+    key: process.env.PROVIDER_TOKENROUTER_KEY || '',
+    optional: true,
+    reset: null, // free plan: 1,000 requests/month, no daily refill; quota exhaustion parks 30 days
+  },
 };
 
 // Candidate fields: provider, model (whitelist: free models only),
@@ -264,6 +282,16 @@ const DEFAULT_CHAINS = {
     // 2026-12-13 11:33 (~10s). Sits after the proven daily pool,
     // before flaky Malibu; tools/vision unverified so both false.
     { provider: 'freepi', model: 'deepseek-v4.1-flash', bucket: 'daily', priority: 55, supportsTools: false, supportsVision: false, contextWindow: 131072 },
+    // TokenRouter deepseek-v4.1-flash-1017-free: $0 in/out, free plan
+    // (no card, 1,000 gateway requests/month). Live-tested 2026-12-15:
+    // chat 200 in ~8.9s, tool-call probe 200 in ~7.2s (proper
+    // tool_call). Sits after Freepi/Kado (both no-tools) so the
+    // 1,000/month cap is spent only as a fallback; tools verified, so
+    // tool requests reach it right after HowToFix. GLM free route
+    // (z-ai/glm-5.3-flash-free) is $0 on the model page but 403
+    // insufficient_user_quota at $0 balance — needs a top-up, NOT wired.
+    // Context 128K is conservative/unverified.
+    { provider: 'tokenrouter', model: 'deepseek/deepseek-v4.1-flash-1017-free', bucket: 'daily', priority: 57, supportsTools: true, supportsVision: false, contextWindow: 131072 },
     // Kado `kado` (DeepSeek V4.1 Flash): permanent free, live 200
     // 2026-12-13 15:52 (~10.6s). 1,000 req/day or 2M tokens/day —
     // bigger daily pool than Freepi, so it sits just before it.
