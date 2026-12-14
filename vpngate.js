@@ -58,13 +58,25 @@ function handleVpngateUpgrade(req, socket, head) {
   let tcp = null;
   let closed = false;
   let firstMessage = true;
+  let closeTimer = null;
 
   const cleanup = () => {
     if (closed) return;
     closed = true;
     sessions -= 1;
+    if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
     if (tcp) { try { tcp.destroy(); } catch {} tcp = null; }
     try { conn.close(); } catch {}
+  };
+
+  // When the upstream TCP ends, the response bytes are still in flight
+  // through the edge proxy. Closing the WebSocket at once makes the proxy
+  // drop the queued data frames (the client only ever saw the [0,0]
+  // header). Wait briefly so the data lands, then close.
+  const closeSoon = () => {
+    if (closed || closeTimer) return;
+    closeTimer = setTimeout(cleanup, 500);
+    if (closeTimer.unref) closeTimer.unref();
   };
 
   conn.onMessage(data => {
@@ -82,8 +94,11 @@ function handleVpngateUpgrade(req, socket, head) {
         bytesDown += chunk.length;
         try { conn.sendBinary(chunk); } catch { cleanup(); }
       });
-      tcp.on('close', cleanup);
-      tcp.on('error', cleanup);
+      tcp.on('close', closeSoon);
+      tcp.on('error', err => {
+        console.log('vpngate tcp error:', err && err.code ? err.code : String(err));
+        closeSoon();
+      });
       // VLESS response header [version, addon_len=0], then the payload.
       // net.Socket buffers the payload write until the TCP connect lands.
       try { conn.sendBinary(Buffer.from([data[0], 0])); } catch { cleanup(); return; }
