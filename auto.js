@@ -218,6 +218,26 @@ const PROVIDERS = {
     optional: true,
     reset: null, // one-time $25 credit, 30-day expiry, no refill
   },
+  xfyun: {
+    // iFlytek Spark X2.6 via 讯飞星辰 MaaS (maas.xfyun.cn): 10亿 Token
+    // free gift claimed 2026-12-14, 31 days valid (expires ~2027-01-14).
+    // Phone + personal real-name, no card. OpenAI base
+    // https://maas-api.cn-huabei-1.xf-yun.com/v2 (chat completions at
+    // /v2/chat/completions; Anthropic form at /anthropic). Key `ak-…`
+    // via PROVIDER_XFYUN_KEY (console → API 调用 / APIKEY 管理).
+    // The 10亿 gift applies ONLY to model `spark-x2.6` — the same key
+    // on any other model bills cash, so only spark-x2.6 is wired.
+    // Live-tested 2026-12-14: HTTP 200, first call 34s (cold start),
+    // tool-call probe 12s returned a proper tool_call; the model emits
+    // reasoning_content (gateway strips it from assistant messages)
+    // and with a tiny max_tokens the reasoning eats the budget, so
+    // keep max_tokens generous. 1M context. 429s reported under
+    // concurrency — stagger parallel requests.
+    base: process.env.PROVIDER_XFYUN_BASE || 'https://maas-api.cn-huabei-1.xf-yun.com/v2',
+    key: process.env.PROVIDER_XFYUN_KEY || '',
+    optional: true,
+    reset: null, // one-time 10亿 Token gift, 31-day expiry, no refill
+  },
 };
 
 // Candidate fields: provider, model (whitelist: free models only),
@@ -279,6 +299,11 @@ const DEFAULT_CHAINS = {
     // (2027-01-07) and before TokenHub (2027-12-07), so the bucket
     // sort burns it third. Only the Playground-default model wired.
     { provider: 'telnyx', model: 'deepseek-ai/DeepSeek-V4.1-Flash-1017', bucket: 'onetime', priority: 80, supportsTools: false, supportsVision: false, contextWindow: 131072, expiresAt: '2027-01-12' },
+    // iFlytek Spark X2.6: 10亿 Token gift claimed 2026-12-14, expires
+    // ~2027-01-14 — expiry sits after Telnyx (2027-01-12) and before
+    // TokenHub (2027-12-07), so the bucket sort burns it fourth.
+    // Tool calls verified live on the OpenAI endpoint (2026-12-14).
+    { provider: 'xfyun', model: 'spark-x2.6', bucket: 'onetime', priority: 85, supportsTools: true, supportsVision: false, contextWindow: 1048576, expiresAt: '2027-01-14' },
     // TokenHub one-time quota expiring 2027-12-07: later expiry, so the
     // bucket sort naturally burns Qianwen first.
     { provider: 'tokenhub', model: 'minimax-m3.1-flash', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },
