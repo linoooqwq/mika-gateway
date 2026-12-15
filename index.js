@@ -21,6 +21,7 @@ const auto = require('./auto');
 const { handleRelayHttp, handleDeviceUpgrade } = require('./relay');
 const { acceptWebSocket } = require('./ws');
 const { handleVpngateUpgrade, vpngateStatus } = require('./vpngate');
+const { handleHomelineUpgrade, homelineStatus } = require('./homeline');
 const { handleConnect, connectStatus } = require('./connect-proxy');
 const { RelayServer } = require('./today-drop/relay-server/dist/relay');
 const BASE_URL = process.env.BASE_URL || 'https://mika.go.altare.global';
@@ -366,6 +367,7 @@ async function handleRequest(req, res) {
       auto: true,
       lanRelay: lanRelayStatus(),
       vpngate: vpngateStatus(),
+      homeline: homelineStatus(),
       connectProxy: connectStatus(),
     };
     // Circuit/provider detail only for authenticated callers.
@@ -415,6 +417,7 @@ server.on('upgrade', (req, socket, head) => {
   if (url.pathname === '/device') return handleDeviceUpgrade(req, socket);
   if (url.pathname === '/nx2a-lan') return handleNx2aLanUpgrade(req, socket, head);
   if (url.pathname === '/vpngate') return handleVpngateUpgrade(req, socket, head);
+  if (url.pathname === '/ws-us') return handleHomelineUpgrade(req, socket, head);
   socket.destroy();
 });
 

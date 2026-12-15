@@ -25,12 +25,19 @@ let sessions = 0;
 let bytesUp = 0;
 let bytesDown = 0;
 
-function parseVless(buf) {
+function parseVless(buf, expectedUuidBuf) {
   // Returns { host, port, payload } or null on bad input / bad UUID.
+  // expectedUuidBuf (a 16-byte Buffer) overrides the VPNGATE_UUID check
+  // so other routes (e.g. /ws-us) can reuse this parser with their own
+  // UUID; without it the behaviour is exactly as before.
   if (!buf || buf.length < 24 || buf[0] !== 0) return null;
-  const hb = [...buf.subarray(1, 17)].map(b => b.toString(16).padStart(2, '0')).join('');
-  const uuid = hb.slice(0, 8) + '-' + hb.slice(8, 12) + '-' + hb.slice(12, 16) + '-' + hb.slice(16, 20) + '-' + hb.slice(20);
-  if (!UUID || uuid.toLowerCase() !== UUID) return null;
+  if (expectedUuidBuf) {
+    if (!buf.subarray(1, 17).equals(expectedUuidBuf)) return null;
+  } else {
+    const hb = [...buf.subarray(1, 17)].map(b => b.toString(16).padStart(2, '0')).join('');
+    const uuid = hb.slice(0, 8) + '-' + hb.slice(8, 12) + '-' + hb.slice(12, 16) + '-' + hb.slice(16, 20) + '-' + hb.slice(20);
+    if (!UUID || uuid.toLowerCase() !== UUID) return null;
+  }
   let idx = 17;
   const addonLen = buf[idx]; idx += 1 + addonLen;
   const cmd = buf[idx]; idx += 1;
@@ -120,4 +127,4 @@ function vpngateStatus() {
   return { uuidConfigured: !!UUID, sessions, bytesUp, bytesDown };
 }
 
-module.exports = { handleVpngateUpgrade, vpngateStatus };
+module.exports = { handleVpngateUpgrade, vpngateStatus, parseVless };
