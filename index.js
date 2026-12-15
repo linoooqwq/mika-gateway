@@ -20,7 +20,6 @@ const { handleTools } = require('./tools');
 const auto = require('./auto');
 const { handleRelayHttp, handleDeviceUpgrade } = require('./relay');
 const { acceptWebSocket } = require('./ws');
-const { handleVpngateUpgrade, vpngateStatus } = require('./vpngate');
 const { handleHomelineUpgrade, homelineStatus } = require('./homeline');
 const { handleConnect, connectStatus } = require('./connect-proxy');
 const { RelayServer } = require('./today-drop/relay-server/dist/relay');
@@ -366,7 +365,6 @@ async function handleRequest(req, res) {
       upstreams: UPSTREAMS.map(u => u.name),
       auto: true,
       lanRelay: lanRelayStatus(),
-      vpngate: vpngateStatus(),
       homeline: homelineStatus(),
       connectProxy: connectStatus(),
     };
@@ -416,7 +414,6 @@ server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/device') return handleDeviceUpgrade(req, socket);
   if (url.pathname === '/nx2a-lan') return handleNx2aLanUpgrade(req, socket, head);
-  if (url.pathname === '/vpngate') return handleVpngateUpgrade(req, socket, head);
   if (url.pathname === '/ws-us') return handleHomelineUpgrade(req, socket, head);
   socket.destroy();
 });
