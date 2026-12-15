@@ -21,6 +21,7 @@ const auto = require('./auto');
 const { handleRelayHttp, handleDeviceUpgrade } = require('./relay');
 const { acceptWebSocket } = require('./ws');
 const { handleVpngateUpgrade, vpngateStatus } = require('./vpngate');
+const { handleConnect, connectStatus } = require('./connect-proxy');
 const { RelayServer } = require('./today-drop/relay-server/dist/relay');
 const BASE_URL = process.env.BASE_URL || 'https://mika.go.altare.global';
 
@@ -365,6 +366,7 @@ async function handleRequest(req, res) {
       auto: true,
       lanRelay: lanRelayStatus(),
       vpngate: vpngateStatus(),
+      connectProxy: connectStatus(),
     };
     // Circuit/provider detail only for authenticated callers.
     if (url.searchParams.get('detail') === '1') {
@@ -414,6 +416,12 @@ server.on('upgrade', (req, socket, head) => {
   if (url.pathname === '/nx2a-lan') return handleNx2aLanUpgrade(req, socket, head);
   if (url.pathname === '/vpngate') return handleVpngateUpgrade(req, socket, head);
   socket.destroy();
+});
+
+// HTTP CONNECT tunnel for the OpenVPN app (tablet cannot reach VPN Gate
+// directly; the app does not speak VLESS). Allow-listed to VPN Gate nodes.
+server.on('connect', (req, socket, head) => {
+  handleConnect(req, socket, head);
 });
 
 server.listen(PORT, '0.0.0.0', () => {
