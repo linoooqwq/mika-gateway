@@ -15,6 +15,7 @@
 require('./envload');
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { handleTools } = require('./tools');
 const auto = require('./auto');
@@ -113,6 +114,66 @@ function sendJson(res, code, obj) {
 function authorized(req) {
   if (!GATEWAY_KEY) return true;
   return (req.headers['authorization'] || '') === `Bearer ${GATEWAY_KEY}`;
+}
+
+// ---- process resource metrics (for /health) ----
+// CPU % is computed from process.cpuUsage() deltas: the average since
+// process start, plus a recent-window value since the previous /health call
+// (the poll interval, e.g. 30 s, is a good averaging window).
+const CPU_START = process.cpuUsage();
+const TIME_START = Date.now();
+let lastCpuSample = null;
+function resourceMetrics() {
+  const mem = process.memoryUsage();
+  const now = Date.now();
+  const cpuNow = process.cpuUsage();
+  const totalCpuUs = (cpuNow.user - CPU_START.user) + (cpuNow.system - CPU_START.system);
+  const wallMs = Math.max(now - TIME_START, 1);
+  const cpuAvg = totalCpuUs / 1000 / wallMs * 100;
+  let cpuRecent = cpuAvg;
+  if (lastCpuSample) {
+    const dCpuUs = (cpuNow.user - lastCpuSample.cpu.user) + (cpuNow.system - lastCpuSample.cpu.system);
+    const dWallMs = now - lastCpuSample.time;
+    if (dWallMs >= 500) cpuRecent = dCpuUs / 1000 / dWallMs * 100;
+  }
+  lastCpuSample = { cpu: cpuNow, time: now };
+  const out = {
+    uptimeSec: Math.round(process.uptime()),
+    cpuPercent: Math.round(cpuRecent * 10) / 10,
+    cpuPercentAvg: Math.round(cpuAvg * 10) / 10,
+    memory: {
+      rssMB: Math.round(mem.rss / 1048576 * 10) / 10,
+      heapUsedMB: Math.round(mem.heapUsed / 1048576 * 10) / 10,
+      heapTotalMB: Math.round(mem.heapTotal / 1048576 * 10) / 10,
+      externalMB: Math.round(mem.external / 1048576 * 10) / 10,
+    },
+    loadAvg: os.loadavg().map(v => Math.round(v * 100) / 100),
+  };
+  // Disk usage of the app filesystem (best effort; statfs needs Node >= 18.15).
+  try {
+    if (typeof fs.statfsSync === 'function') {
+      const st = fs.statfsSync(__dirname);
+      const total = st.blocks * st.bsize;
+      const free = st.bavail * st.bsize;
+      out.disk = {
+        totalGB: Math.round(total / 1073741824 * 10) / 10,
+        usedGB: Math.round((total - free) / 1073741824 * 10) / 10,
+        freeGB: Math.round(free / 1073741824 * 10) / 10,
+      };
+    }
+  } catch {}
+  // Container memory limit from cgroup (best effort; Altare runs containers).
+  try {
+    const max = fs.readFileSync('/sys/fs/cgroup/memory.max', 'utf8').trim();
+    if (max && max !== 'max') out.memory.limitMB = Math.round(Number(max) / 1048576);
+  } catch {}
+  try {
+    if (!out.memory.limitMB) {
+      const n = Number(fs.readFileSync('/sys/fs/cgroup/memory/memory.limit_in_bytes', 'utf8').trim());
+      if (n && n < 1e15) out.memory.limitMB = Math.round(n / 1048576);
+    }
+  } catch {}
+  return out;
 }
 
 // 402 included: TokenHub reports exhausted free quota as 402.
@@ -364,6 +425,7 @@ async function handleRequest(req, res) {
       upstreamConfigured: UPSTREAMS.length > 0,
       upstreams: UPSTREAMS.map(u => u.name),
       auto: true,
+      resources: resourceMetrics(),
       lanRelay: lanRelayStatus(),
       homeline: homelineStatus(),
       connectProxy: connectStatus(),
