@@ -668,6 +668,36 @@ function gameFrame(sourceIp, destinationIp, payload = Buffer.alloc(relay_protoco
     strict_1.default.ok(sync && sync.type === 'SYNC');
     strict_1.default.equal(sync.members[0].advHex, 'ab'.repeat(10));
 });
+(0, node_test_1.default)('adv: host ADV pushes a SYNC to the guest with the new advHex, no SYNC request needed', () => {
+    clock = 1_000_000;
+    const relay = makeRelay();
+    const host = createRoom(relay, 'host', 'pw-host', 8317);
+    const guest = joinRoom(relay, host, 'guest');
+    expectMessage(guest.transport, 'JOIN_OK');
+    // The guest has asked for no SYNC yet: nothing pushed so far.
+    strict_1.default.equal(guest.transport.messages().filter(message => message.type === 'SYNC').length, 0);
+    const hostAdv = 'ab'.repeat(372);
+    relay.receive(host.session, JSON.stringify({ type: 'ADV', dataHex: hostAdv }));
+    // The guest gets a pushed SYNC carrying the host's new adv, unasked.
+    const pushed = guest.transport.messages().filter(message => message.type === 'SYNC');
+    strict_1.default.equal(pushed.length, 1, 'one pushed SYNC must reach the guest after host ADV');
+    strict_1.default.ok(pushed[0] && pushed[0].type === 'SYNC');
+    strict_1.default.equal(pushed[0].members.length, 2);
+    strict_1.default.equal(pushed[0].members[0].username, 'host');
+    strict_1.default.equal(pushed[0].members[0].advHex, hostAdv);
+    // The sender itself is not pushed its own SYNC.
+    strict_1.default.equal(host.transport.messages().filter(message => message.type === 'SYNC').length, 0);
+    // A second ADV (the lobby -> confirmation re-advertise) pushes again
+    // with the updated payload: the guest's view tracks every change.
+    const hostAdv2 = 'ef'.repeat(372);
+    relay.receive(host.session, JSON.stringify({ type: 'ADV', dataHex: hostAdv2 }));
+    const pushed2 = guest.transport.messages().filter(message => message.type === 'SYNC');
+    strict_1.default.equal(pushed2.length, 2);
+    strict_1.default.equal(pushed2[1].members[0].advHex, hostAdv2);
+    // An invalid ADV pushes nothing.
+    relay.receive(host.session, JSON.stringify({ type: 'ADV', dataHex: 'abc' }));
+    strict_1.default.equal(guest.transport.messages().filter(message => message.type === 'SYNC').length, 2);
+});
 (0, node_test_1.default)('adv: invalid ADV messages are ignored silently, no failure reply, no crash', () => {
     clock = 1_000_000;
     const relay = makeRelay();

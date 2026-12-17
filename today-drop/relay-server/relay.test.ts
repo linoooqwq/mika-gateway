@@ -849,6 +849,43 @@ test('adv: host ADV shows as hostAdvHex in SCAN_RESP and advHex in SYNC; guest A
   assert.equal(sync.members[0].advHex, 'ab'.repeat(10));
 });
 
+test('adv: host ADV pushes a SYNC to the guest with the new advHex, no SYNC request needed', () => {
+  clock = 1_000_000;
+  const relay = makeRelay();
+  const host = createRoom(relay, 'host', 'pw-host', 8317);
+  const guest = joinRoom(relay, host, 'guest');
+  expectMessage(guest.transport, 'JOIN_OK');
+
+  // The guest has asked for no SYNC yet: nothing pushed so far.
+  assert.equal(guest.transport.messages().filter(message => message.type === 'SYNC').length, 0);
+
+  const hostAdv = 'ab'.repeat(372);
+  relay.receive(host.session, JSON.stringify({ type: 'ADV', dataHex: hostAdv }));
+
+  // The guest gets a pushed SYNC carrying the host's new adv, unasked.
+  const pushed = guest.transport.messages().filter(message => message.type === 'SYNC');
+  assert.equal(pushed.length, 1, 'one pushed SYNC must reach the guest after host ADV');
+  assert.ok(pushed[0] && pushed[0].type === 'SYNC');
+  assert.equal(pushed[0].members.length, 2);
+  assert.equal(pushed[0].members[0].username, 'host');
+  assert.equal(pushed[0].members[0].advHex, hostAdv);
+
+  // The sender itself is not pushed its own SYNC.
+  assert.equal(host.transport.messages().filter(message => message.type === 'SYNC').length, 0);
+
+  // A second ADV (the lobby -> confirmation re-advertise) pushes again
+  // with the updated payload: the guest's view tracks every change.
+  const hostAdv2 = 'ef'.repeat(372);
+  relay.receive(host.session, JSON.stringify({ type: 'ADV', dataHex: hostAdv2 }));
+  const pushed2 = guest.transport.messages().filter(message => message.type === 'SYNC');
+  assert.equal(pushed2.length, 2);
+  assert.equal(pushed2[1].members[0].advHex, hostAdv2);
+
+  // An invalid ADV pushes nothing.
+  relay.receive(host.session, JSON.stringify({ type: 'ADV', dataHex: 'abc' }));
+  assert.equal(guest.transport.messages().filter(message => message.type === 'SYNC').length, 2);
+});
+
 test('adv: invalid ADV messages are ignored silently, no failure reply, no crash', () => {
   clock = 1_000_000;
   const relay = makeRelay();

@@ -522,7 +522,11 @@ class RelayServer {
             this.fail(session, 'not_in_room', 'no room state to sync', 'JOIN');
             return;
         }
-        this.send(session, {
+        this.send(session, this.syncPayload(room, member));
+    }
+    /** Build the SYNC payload for a room (same shape handleSync sends). */
+    syncPayload(room, member) {
+        return {
             type: 'SYNC',
             roomCode: room.code,
             roomName: room.name,
@@ -533,7 +537,17 @@ class RelayServer {
             serverTime: this.now(),
             randomHex: room.randomHex ?? '',
             sessionHex: room.sessionHex ?? '',
-        });
+        };
+    }
+    /**
+     * Push the room's current member list to every online member except the
+     * sender. The client applies the members list (and room random/session)
+     * from any SYNC it receives, requested or pushed, so a pushed SYNC
+     * refreshes every peer's member table immediately. (The virtualIp in the
+     * payload is the sender's; no client code reads it from a SYNC.)
+     */
+    pushSync(room, sender) {
+        this.broadcast(room, this.syncPayload(room, sender), sender.key);
     }
     handleEndpoint(session, endpoint, candidates) {
         const room = this.roomOf(session);
@@ -556,10 +570,13 @@ class RelayServer {
         this.broadcast(room, payload, member.key);
     }
     /**
-     * Record the sender's latest advertise payload on its member record.
-     * Silently ignored when the session is not in a room or the payload is
-     * not valid advertise hex (wrong chars, odd length, too long): no reply,
-     * no failure, and the previous value (if any) is kept.
+     * Record the sender's latest advertise payload on its member record and
+     * push the updated member list to the other room members, so their view
+     * of this member (and the guest's g_info.adv) tracks every re-advertise
+     * instead of freezing at join time. Silently ignored when the session is
+     * not in a room or the payload is not valid advertise hex (wrong chars,
+     * odd length, too long): no reply, no failure, and the previous value
+     * (if any) is kept.
      */
     handleAdv(session, message) {
         const room = this.roomOf(session);
@@ -572,6 +589,7 @@ class RelayServer {
         if (normalized === null)
             return;
         member.advHex = normalized;
+        this.pushSync(room, member);
     }
     handlePunchResult(session, message, ok) {
         const room = this.roomOf(session);
