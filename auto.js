@@ -256,6 +256,24 @@ const PROVIDERS = {
     optional: true,
     reset: null, // free plan: 1,000 requests/month, no daily refill; quota exhaustion parks 30 days
   },
+  minekuai: {
+    // Minekuai (麦块云, minekuai.cn): Chinese AI API platform,
+    // DeepSeek + GLM locally deployed. OpenAI base
+    // https://ai-api.minekuai.cn/v1 (the old https://minekuai.cn/v1
+    // is retired, 410). Key via PROVIDER_MINEKUAI_KEY (console ->
+    // API 密钥, key named "工具", group follows Lite tier).
+    // Free: registration = Lite tier; the only free model is
+    // deepseek-v4.1-flash-1017 (quantized, temporary deployment,
+    // may be adjusted; 256K context on Lite). Free quota ~78.49M
+    // tokens/day, resets 24:00. Other models (1214, 1214-fast,
+    // kimi-k3.1-pro) are paid pay-as-you-go (¥1/100M) — NOT wired.
+    // No GLM models online at all. Tools/vision unverified, both
+    // false. Live-test pending.
+    base: process.env.PROVIDER_MINEKUAI_BASE || 'https://ai-api.minekuai.cn/v1',
+    key: process.env.PROVIDER_MINEKUAI_KEY || '',
+    optional: true,
+    reset: null, // daily free quota resets 24:00
+  },
 };
 
 // Candidate fields: provider, model (whitelist: free models only),
@@ -292,6 +310,11 @@ const DEFAULT_CHAINS = {
     // insufficient_user_quota at $0 balance — needs a top-up, NOT wired.
     // Context 128K is conservative/unverified.
     { provider: 'tokenrouter', model: 'deepseek/deepseek-v4.1-flash-1017-free', bucket: 'daily', priority: 57, supportsTools: true, supportsVision: false, contextWindow: 131072 },
+    // Minekuai deepseek-v4.1-flash-1017: free daily quota (~78.49M,
+    // resets 24:00), Lite tier, 256K context. Quantized, temporary
+    // deployment — sits after TokenRouter as another DeepSeek
+    // fallback. Tools/vision unverified so both false.
+    { provider: 'minekuai', model: 'deepseek-v4.1-flash-1017', bucket: 'daily', priority: 58, supportsTools: false, supportsVision: false, contextWindow: 262144 },
     // Kado `kado` (DeepSeek V4.1 Flash): permanent free, live 200
     // 2026-12-13 15:52 (~10.6s). 1,000 req/day or 2M tokens/day —
     // bigger daily pool than Freepi, so it sits just before it.
