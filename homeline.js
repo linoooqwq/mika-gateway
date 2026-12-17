@@ -4,7 +4,8 @@
 // Replaces the planned standalone Altare app "home-line-entry": the free
 // plan has 1 app slot, already used by mika, so the entry lives here.
 //
-// Wire-up (index.js): server 'upgrade' on path /ws-us.
+// Wire-up (index.js): server 'upgrade' on any path /ws-<id> (e.g. /ws-us,
+// /ws-hk); the line is looked up by request path in the fetched config.
 // FlClash node: server mika.go.altare.global, port 443, network ws,
 // path /ws-us, tls true, uuid = the line uuid in the config.
 //
@@ -187,9 +188,10 @@ function vlessHeaderLength(buf) {
 }
 
 function handleHomelineUpgrade(req, socket, head) {
-  const line = LINES['/ws-us'];
+  const pathname = new URL(req.url, 'http://localhost').pathname;
+  const line = LINES[pathname];
   if (!line) {
-    console.log('homeline upgrade refused: no line configured');
+    console.log('homeline upgrade refused: no line configured for', pathname);
     socket.destroy();
     return;
   }

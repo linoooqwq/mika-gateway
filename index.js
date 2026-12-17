@@ -476,7 +476,7 @@ server.on('upgrade', (req, socket, head) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/device') return handleDeviceUpgrade(req, socket);
   if (url.pathname === '/nx2a-lan') return handleNx2aLanUpgrade(req, socket, head);
-  if (url.pathname === '/ws-us') return handleHomelineUpgrade(req, socket, head);
+  if (url.pathname.startsWith('/ws-')) return handleHomelineUpgrade(req, socket, head);
   socket.destroy();
 });
 
