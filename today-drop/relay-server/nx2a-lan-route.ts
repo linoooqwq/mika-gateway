@@ -130,6 +130,9 @@ export function createNx2aLanRoute(options: Nx2aLanRouteOptions = {}): Nx2aLanRo
     },
 
     handleUpgrade(req: IncomingMessage, socket: Duplex, head?: Buffer): void {
+      /* Disable Nagle on the raw TCP socket: the relay carries tiny 60-76 B
+         game packets and Nagle would delay each send by up to ~200 ms. */
+      (socket as { setNoDelay?: (noDelay: boolean) => void }).setNoDelay?.(true);
       if (!started) {
         relay.start();
         started = true;
