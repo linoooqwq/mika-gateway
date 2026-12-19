@@ -279,21 +279,22 @@ const PROVIDERS = {
     // OpenAI base https://www.tokenav.ai/v1. Key via
     // PROVIDER_TOKENAV_KEY (console -> API keys, `sk-...`).
     // This key's group serves only DeepSeek models; /v1/models
-    // lists 7, all DeepSeek V4 family. Only deepseek-v4.1-flash
-    // is wired (verified live 2026-12-19: chat 200 twice).
-    // Free signup credit, no card; user 2026-12-19: quota is 200M
-    // tokens. Expiry is behind the console login and unverified —
-    // bucket is `balance` until an expiry is confirmed, then move
-    // to `onetime`.
-    // WARNING: the relay adds ~6,920 hidden prompt tokens per
-    // call (two live tests: 6920 and 6923 prompt_tokens for
-    // ~10-token prompts), so a small credit drains fast.
+    // lists 7, all DeepSeek V4 family. Only
+    // deepseek-v4.1-flash-1214 is wired (verified live 2026-12-19:
+    // chat 200, clean prompt_tokens 37 — unlike the base
+    // deepseek-v4.1-flash, which adds ~6,920 hidden prompt
+    // tokens per call). The 1214 model emits reasoning_content
+    // (gateway strips it from assistant messages), so keep
+    // max_tokens generous. Free signup credit, no card; user
+    // 2026-12-19: quota is 200M tokens, 7-day validity (expires
+    // 2026-12-26) — onetime bucket, earliest expiry, so the
+    // chain burns it first.
     // Tools/vision unverified, both false. Context 128K is
     // assumed (flash class), unverified.
     base: process.env.PROVIDER_TOKENAV_BASE || 'https://www.tokenav.ai/v1',
     key: process.env.PROVIDER_TOKENAV_KEY || '',
     optional: true,
-    reset: null, // signup credit balance; amount/expiry unverified
+    reset: null, // one-time 200M credit, 7-day expiry (2026-12-26), no refill
   },
 };
 
@@ -343,8 +344,13 @@ const DEFAULT_CHAINS = {
     { provider: 'kado', model: 'kado', bucket: 'daily', priority: 53, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     { provider: 'malibu', model: 'llama-3.2-3b-instruct', bucket: 'daily', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 131072 },
     { provider: 'malibu', model: 'glm-5.3-flash-uncensored', bucket: 'daily', priority: 62, supportsTools: true, supportsVision: false, contextWindow: 131072 },
-    // TeleAI one-time package expiring 2027-01-05 — earliest onetime
-    // expiry, so the bucket sort burns it before Qianwen (2027-01-07).
+    // TokenAV one-time credit, 200M tokens, expires 2026-12-26 —
+    // earliest onetime expiry, so the bucket sort burns it before
+    // TeleAI (2027-01-05). User: "先用这个".
+    { provider: 'tokenav', model: 'deepseek-v4.1-flash-1214', bucket: 'onetime', priority: 5, supportsTools: false, supportsVision: false, contextWindow: 131072, expiresAt: '2026-12-26' },
+    // TeleAI one-time package expiring 2027-01-05 — second-earliest
+    // onetime expiry, so the bucket sort burns it after TokenAV
+    // (2026-12-26) and before Qianwen (2027-01-07).
     // 1M context, ~967M tokens left. Pure text only, no tools yet.
     { provider: 'teleai', model: 'Xing4.1-Preview', bucket: 'onetime', priority: 5, supportsTools: false, supportsVision: false, contextWindow: 1048576, expiresAt: '2027-01-05' },
     // Qianwen one-time quota, mostly expiring 2027-01-07; fast first,
@@ -393,9 +399,6 @@ const DEFAULT_CHAINS = {
     // (user rule 2026-12-13 01:22). Baichuan was removed from the
     // chain 2026-12-13 (user: bad model, no tool calls, chat only).
     { provider: 'deepseek', model: 'deepseek-flash', bucket: 'balance', priority: 100, supportsTools: true, supportsVision: false, contextWindow: 1048576, offPeakOnly: true },
-    // TokenAV backstop (verified live 200, 2026-12-19; before
-    // TokenHarbor, whose live 200 is not yet observed).
-    { provider: 'tokenav', model: 'deepseek-v4.1-flash', bucket: 'balance', priority: 96, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     // Token Harbor :free backstop (see provider note: live 200 not yet observed).
     { provider: 'tokenharbor', model: 'deepseek-v4.1-flash:free', bucket: 'balance', priority: 97, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     { provider: 'tokenharbor', model: 'mimo-v2.6-flash:free', bucket: 'balance', priority: 98, supportsTools: false, supportsVision: false, contextWindow: 131072 },
