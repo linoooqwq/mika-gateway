@@ -281,9 +281,10 @@ const PROVIDERS = {
     // This key's group serves only DeepSeek models; /v1/models
     // lists 7, all DeepSeek V4 family. Only deepseek-v4.1-flash
     // is wired (verified live 2026-12-19: chat 200 twice).
-    // Free signup credit, no card; amount and expiry are behind
-    // the console login and unverified — bucket is `balance`
-    // until an expiry is confirmed, then move to `onetime`.
+    // Free signup credit, no card; user 2026-12-19: quota is 200M
+    // tokens. Expiry is behind the console login and unverified —
+    // bucket is `balance` until an expiry is confirmed, then move
+    // to `onetime`.
     // WARNING: the relay adds ~6,920 hidden prompt tokens per
     // call (two live tests: 6920 and 6923 prompt_tokens for
     // ~10-token prompts), so a small credit drains fast.
