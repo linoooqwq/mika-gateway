@@ -274,6 +274,26 @@ const PROVIDERS = {
     optional: true,
     reset: null, // daily free quota resets 24:00
   },
+  tokenav: {
+    // TokenAV (tokenav.ai, "77AI"): OpenAI-compatible relay gateway.
+    // OpenAI base https://www.tokenav.ai/v1. Key via
+    // PROVIDER_TOKENAV_KEY (console -> API keys, `sk-...`).
+    // This key's group serves only DeepSeek models; /v1/models
+    // lists 7, all DeepSeek V4 family. Only deepseek-v4.1-flash
+    // is wired (verified live 2026-12-19: chat 200 twice).
+    // Free signup credit, no card; amount and expiry are behind
+    // the console login and unverified — bucket is `balance`
+    // until an expiry is confirmed, then move to `onetime`.
+    // WARNING: the relay adds ~6,920 hidden prompt tokens per
+    // call (two live tests: 6920 and 6923 prompt_tokens for
+    // ~10-token prompts), so a small credit drains fast.
+    // Tools/vision unverified, both false. Context 128K is
+    // assumed (flash class), unverified.
+    base: process.env.PROVIDER_TOKENAV_BASE || 'https://www.tokenav.ai/v1',
+    key: process.env.PROVIDER_TOKENAV_KEY || '',
+    optional: true,
+    reset: null, // signup credit balance; amount/expiry unverified
+  },
 };
 
 // Candidate fields: provider, model (whitelist: free models only),
@@ -372,6 +392,9 @@ const DEFAULT_CHAINS = {
     // (user rule 2026-12-13 01:22). Baichuan was removed from the
     // chain 2026-12-13 (user: bad model, no tool calls, chat only).
     { provider: 'deepseek', model: 'deepseek-flash', bucket: 'balance', priority: 100, supportsTools: true, supportsVision: false, contextWindow: 1048576, offPeakOnly: true },
+    // TokenAV backstop (verified live 200, 2026-12-19; before
+    // TokenHarbor, whose live 200 is not yet observed).
+    { provider: 'tokenav', model: 'deepseek-v4.1-flash', bucket: 'balance', priority: 96, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     // Token Harbor :free backstop (see provider note: live 200 not yet observed).
     { provider: 'tokenharbor', model: 'deepseek-v4.1-flash:free', bucket: 'balance', priority: 97, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     { provider: 'tokenharbor', model: 'mimo-v2.6-flash:free', bucket: 'balance', priority: 98, supportsTools: false, supportsVision: false, contextWindow: 131072 },
