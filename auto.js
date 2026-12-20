@@ -296,6 +296,21 @@ const PROVIDERS = {
     optional: true,
     reset: null, // one-time 200M credit, 7-day expiry (2026-12-26), no refill
   },
+  raccoon: {
+    // 商汤小浣熊 (office-raccoon) via the xhx2api gateway running on
+    // the HK relay box; public base https://103-146-230-25.sslip.io/xhx/v1
+    // (Caddy strips /xhx, /admin is NOT exposed). Key via
+    // PROVIDER_RACCOON_KEY (gateway /v1 api_key). Account linooo,
+    // 9298 points (9000 signup reward); ~0.5 points/1k tokens at x1;
+    // daily check-in +300 auto-claimed at 00:01; no known expiry.
+    // Live-tested 2026-12-20 via Magpie: sn-deepseek-v4-1-flash-1214
+    // chat 200, clean prompt tokens (11). Tools/vision unverified,
+    // both false except kimi-k3-1-pro (vision tag in catalog).
+    base: process.env.PROVIDER_RACCOON_BASE || 'https://103-146-230-25.sslip.io/xhx/v1',
+    key: process.env.PROVIDER_RACCOON_KEY || '',
+    optional: true,
+    reset: null, // points pool, daily check-in refills +300; no fixed reset
+  },
 };
 
 // Candidate fields: provider, model (whitelist: free models only),
@@ -344,6 +359,17 @@ const DEFAULT_CHAINS = {
     { provider: 'kado', model: 'kado', bucket: 'daily', priority: 53, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     { provider: 'malibu', model: 'llama-3.2-3b-instruct', bucket: 'daily', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 131072 },
     { provider: 'malibu', model: 'glm-5.3-flash-uncensored', bucket: 'daily', priority: 62, supportsTools: true, supportsVision: false, contextWindow: 131072 },
+    // Raccoon (商汤小浣熊 via xhx2api gateway on the HK relay box):
+    // 9298 points (9000 signup reward), ~0.5 points/1k tokens at x1,
+    // daily check-in +300 auto-claimed at 00:01, no known expiry.
+    // Live-tested 2026-12-20 via Magpie: sn-deepseek-v4-1-flash-1214
+    // chat 200, clean prompt tokens. Sits after the main daily pool
+    // (p65-69). Tools/vision unverified except kimi-k3-1-pro (vision).
+    { provider: 'raccoon', model: 'sn-deepseek-v4-1-flash-1214', bucket: 'daily', priority: 65, supportsTools: false, supportsVision: false, contextWindow: 131072 },
+    { provider: 'raccoon', model: 'sn-glm-5-3-flash', bucket: 'daily', priority: 66, supportsTools: false, supportsVision: false, contextWindow: 131072 },
+    { provider: 'raccoon', model: 'sn-kimi-k3-1-pro', bucket: 'daily', priority: 67, supportsTools: false, supportsVision: true, contextWindow: 131072 },
+    { provider: 'raccoon', model: 'sn-glm-5-4', bucket: 'daily', priority: 68, supportsTools: false, supportsVision: false, contextWindow: 131072 },
+    { provider: 'raccoon', model: 'sn-minimax-m4', bucket: 'daily', priority: 69, supportsTools: false, supportsVision: false, contextWindow: 131072 },
     // TokenAV one-time credit, 200M tokens, expires 2026-12-26 —
     // earliest onetime expiry, so the bucket sort burns it before
     // TeleAI (2027-01-05). User: "先用这个".
@@ -414,6 +440,9 @@ const DEFAULT_CHAINS = {
     { provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free', bucket: 'daily', priority: 20, supportsTools: false, supportsVision: true, contextWindow: 131072 },
     // Unverified in-app; daily bucket but last among daily as backstop.
     { provider: 'cloudflare', model: '@cf/meta/llama-3.2-11b-vision-instruct', bucket: 'daily', priority: 30, supportsTools: false, supportsVision: true, contextWindow: 131072 },
+    // Raccoon kimi-k3-1-pro (vision tag in gateway catalog, same daily
+    // points pool as the auto entries above).
+    { provider: 'raccoon', model: 'sn-kimi-k3-1-pro', bucket: 'daily', priority: 35, supportsTools: false, supportsVision: true, contextWindow: 131072 },
     { provider: 'qianwen', model: 'qwen3-vl-plus-2025-12-19', bucket: 'onetime', priority: 10, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
     { provider: 'qianwen', model: 'qwen3-vl-flash', bucket: 'onetime', priority: 20, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
     { provider: 'bailian', model: 'qwen-vl-ocr-2025-11-20', bucket: 'onetime', priority: 30, supportsTools: true, supportsVision: true, contextWindow: 262144, expiresAt: '2027-01-07' },
