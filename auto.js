@@ -431,10 +431,10 @@ const DEFAULT_CHAINS = {
     { provider: 'tokenhub', model: 'step-5', bucket: 'onetime', priority: 40, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },
     { provider: 'tokenhub', model: 'minimax-m4', bucket: 'onetime', priority: 50, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },
     { provider: 'tokenhub', model: 'glm-5.3', bucket: 'onetime', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 202752, expiresAt: '2027-12-07' },
-    // Ant (蚂蚁数科 DTMaaS) one-time 7000 Credit, expiry unknown — no
-    // expiresAt, so the bucket sort burns it after the dated onetime
-    // pools (TokenHub 2027-12-07) and before the balance bucket.
-    { provider: 'ant', model: 'deepseek-v4.1-flash-1214', bucket: 'onetime', priority: 5, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
+    // Ant (蚂蚁数科 DTMaaS) one-time 7000 Credit, 1-month validity from
+    // registration 2026-12-23 → expires 2027-01-23, so the bucket sort
+    // burns it after Xunfei (2027-01-14) and before TokenHub (2027-12-07).
+    { provider: 'ant', model: 'deepseek-v4.1-flash-1214', bucket: 'onetime', priority: 5, supportsTools: false, supportsVision: false, contextWindow: 1048576, expiresAt: '2027-01-23' },
     // Runcomputer $0 models, chain tail: free pool may be slow/congested.
     { provider: 'runcomputer', model: 'deepseek-v4.1-flash-1017', bucket: 'balance', priority: 90, supportsTools: true, supportsVision: false, contextWindow: 1048576 },
     { provider: 'runcomputer', model: 'subq-savant-1.4-free', bucket: 'balance', priority: 95, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
