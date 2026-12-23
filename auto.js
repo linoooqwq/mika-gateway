@@ -300,16 +300,27 @@ const PROVIDERS = {
     // 蚂蚁数科 DTMaaS (maas.antdigital.com): Chinese AI API platform,
     // 141-model aggregate (Qwen, DeepSeek, GLM, Kimi, Ling). OpenAI base
     // https://maas-api.antdigital.com/v1. Key via PROVIDER_ANT_KEY
-    // (console -> apiKey page, `sk-...`). User has 2 accounts; the wired
-    // key is the one with 7000 Credit (2026-12-23). Credit expiry
-    // unknown — no expiresAt, so the onetime sort burns it after the
-    // dated pools. /v1/models lists 20 models (verified live 2026-12-23:
-    // models 200); only deepseek-v4.1-flash-1214 is wired (1M input /
-    // 384K output per the listing). Tools/vision unverified, both false.
+    // (console -> apiKey page, `sk-...`). User has 2 accounts, BOTH with
+    // 7000 Credit, 1-month validity → expires 2027-01-23 (both wired:
+    // ant = account 1, ant2 = account 2). /v1/models lists 20 models
+    // (verified live 2026-12-23: models 200); only
+    // deepseek-v4.1-flash-1214 is wired (1M input / 384K output per the
+    // listing). Tools/vision unverified, both false. Singapore cannot
+    // reach Ant direct (Cloudflare 502) — goes via the HK relay box
+    // Caddy reverse proxy (PROVIDER_ANT_BASE).
     base: process.env.PROVIDER_ANT_BASE || 'https://maas-api.antdigital.com/v1',
     key: process.env.PROVIDER_ANT_KEY || '',
     optional: true,
-    reset: null, // one-time 7000 Credit pool, expiry unknown, no refill
+    reset: null, // one-time 7000 Credit pool, expires 2027-01-23, no refill
+  },
+  ant2: {
+    // Second Ant DTMaaS account, same platform/model/quota as ant:
+    // 7000 Credit, expires 2027-01-23. Key via PROVIDER_ANT2_KEY,
+    // base via PROVIDER_ANT2_BASE (same HK relay box Caddy proxy).
+    base: process.env.PROVIDER_ANT2_BASE || 'https://maas-api.antdigital.com/v1',
+    key: process.env.PROVIDER_ANT2_KEY || '',
+    optional: true,
+    reset: null, // one-time 7000 Credit pool, expires 2027-01-23, no refill
   },
   raccoon: {
     // 商汤小浣熊 (office-raccoon) via the xhx2api gateway running on
@@ -435,6 +446,8 @@ const DEFAULT_CHAINS = {
     // registration 2026-12-23 → expires 2027-01-23, so the bucket sort
     // burns it after Xunfei (2027-01-14) and before TokenHub (2027-12-07).
     { provider: 'ant', model: 'deepseek-v4.1-flash-1214', bucket: 'onetime', priority: 5, supportsTools: false, supportsVision: false, contextWindow: 1048576, expiresAt: '2027-01-23' },
+    // Second Ant account (ant2): same 7000 Credit, same expiry 2027-01-23.
+    { provider: 'ant2', model: 'deepseek-v4.1-flash-1214', bucket: 'onetime', priority: 5, supportsTools: false, supportsVision: false, contextWindow: 1048576, expiresAt: '2027-01-23' },
     // Runcomputer $0 models, chain tail: free pool may be slow/congested.
     { provider: 'runcomputer', model: 'deepseek-v4.1-flash-1017', bucket: 'balance', priority: 90, supportsTools: true, supportsVision: false, contextWindow: 1048576 },
     { provider: 'runcomputer', model: 'subq-savant-1.4-free', bucket: 'balance', priority: 95, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
