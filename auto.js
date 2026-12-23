@@ -296,6 +296,21 @@ const PROVIDERS = {
     optional: true,
     reset: null, // one-time 200M credit, 7-day expiry (2026-12-26), no refill
   },
+  ant: {
+    // 蚂蚁数科 DTMaaS (maas.antdigital.com): Chinese AI API platform,
+    // 141-model aggregate (Qwen, DeepSeek, GLM, Kimi, Ling). OpenAI base
+    // https://maas-api.antdigital.com/v1. Key via PROVIDER_ANT_KEY
+    // (console -> apiKey page, `sk-...`). User has 2 accounts; the wired
+    // key is the one with 7000 Credit (2026-12-23). Credit expiry
+    // unknown — no expiresAt, so the onetime sort burns it after the
+    // dated pools. /v1/models lists 20 models (verified live 2026-12-23:
+    // models 200); only deepseek-v4.1-flash-1214 is wired (1M input /
+    // 384K output per the listing). Tools/vision unverified, both false.
+    base: process.env.PROVIDER_ANT_BASE || 'https://maas-api.antdigital.com/v1',
+    key: process.env.PROVIDER_ANT_KEY || '',
+    optional: true,
+    reset: null, // one-time 7000 Credit pool, expiry unknown, no refill
+  },
   raccoon: {
     // 商汤小浣熊 (office-raccoon) via the xhx2api gateway running on
     // the HK relay box; public base https://103-146-230-25.sslip.io/xhx/v1
@@ -416,6 +431,10 @@ const DEFAULT_CHAINS = {
     { provider: 'tokenhub', model: 'step-5', bucket: 'onetime', priority: 40, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },
     { provider: 'tokenhub', model: 'minimax-m4', bucket: 'onetime', priority: 50, supportsTools: true, supportsVision: false, contextWindow: 262144, expiresAt: '2027-12-07' },
     { provider: 'tokenhub', model: 'glm-5.3', bucket: 'onetime', priority: 60, supportsTools: true, supportsVision: false, contextWindow: 202752, expiresAt: '2027-12-07' },
+    // Ant (蚂蚁数科 DTMaaS) one-time 7000 Credit, expiry unknown — no
+    // expiresAt, so the bucket sort burns it after the dated onetime
+    // pools (TokenHub 2027-12-07) and before the balance bucket.
+    { provider: 'ant', model: 'deepseek-v4.1-flash-1214', bucket: 'onetime', priority: 5, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
     // Runcomputer $0 models, chain tail: free pool may be slow/congested.
     { provider: 'runcomputer', model: 'deepseek-v4.1-flash-1017', bucket: 'balance', priority: 90, supportsTools: true, supportsVision: false, contextWindow: 1048576 },
     { provider: 'runcomputer', model: 'subq-savant-1.4-free', bucket: 'balance', priority: 95, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
