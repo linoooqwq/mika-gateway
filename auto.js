@@ -450,6 +450,11 @@ const DEFAULT_CHAINS = {
     { provider: 'ant2', model: 'deepseek-v4.1-flash-1214', bucket: 'onetime', priority: 5, supportsTools: false, supportsVision: false, contextWindow: 1048576, expiresAt: '2027-01-23' },
     // Runcomputer $0 models, chain tail: free pool may be slow/congested.
     { provider: 'runcomputer', model: 'deepseek-v4.1-flash-1017', bucket: 'balance', priority: 90, supportsTools: true, supportsVision: false, contextWindow: 1048576 },
+    // deepseek-v4.1-flash-1214-free (back 2026-12-23): official price
+    // $0.0027/1M in+out, but measured $0 with zero balance, no deposit
+    // (KOHAKU 2026-12-16); no published limit/expiry, may be switched
+    // off under load. supportsTools false until a live tool call is seen.
+    { provider: 'runcomputer', model: 'deepseek-v4.1-flash-1214-free', bucket: 'balance', priority: 92, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
     { provider: 'runcomputer', model: 'subq-savant-1.4-free', bucket: 'balance', priority: 95, supportsTools: false, supportsVision: false, contextWindow: 1048576 },
     // Off-peak only (see isDeepSeekOffPeak): peak is 2x the price.
     // Paid, so last in the balance bucket: every free candidate
